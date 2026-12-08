@@ -1,6 +1,6 @@
 {
-  "name": "Cardfolio 卡簿",
-  "short_name": "卡簿",
+  "name": "Deckhand 卡组",
+  "short_name": "卡组",
   "description": "自托管的多币种信用卡管家",
   "lang": "zh-CN",
   "start_url": "/",

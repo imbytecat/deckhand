@@ -44,7 +44,7 @@ function checks(settings: SiteSettingsView, system: AdminSystem): Check[] {
     if (url.protocol === 'http:' && !local(url.hostname))
       list.push({ tone: 'warn', title: '没有使用 HTTPS', text: '密码和登录 Cookie 会明文传输。建议放在 HTTPS 反向代理之后，并把站点地址改成 https。', to: '/admin/site', action: '去修改' })
     if (url.protocol === 'https:' && !system.secureCookie)
-      list.push({ tone: 'warn', title: '登录 Cookie 未限定 HTTPS', text: '在 HTTPS 反向代理之后运行时，请设置环境变量 CARDFOLIO_SECURE_COOKIE=1 并重启。' })
+      list.push({ tone: 'warn', title: '登录 Cookie 未限定 HTTPS', text: '在 HTTPS 反向代理之后运行时，请设置环境变量 DECKHAND_SECURE_COOKIE=1 并重启。' })
   }
   list.push(
     settings.mailReady

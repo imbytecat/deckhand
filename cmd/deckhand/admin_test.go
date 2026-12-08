@@ -93,7 +93,7 @@ func resetToken(t *testing.T, m Message) string {
 	return strings.TrimSpace(rest)
 }
 
-const smtpSettings = `{"siteURL":"https://cards.example.test/","registration":%t,"mail":{"provider":"smtp","from":"noreply@example.test","fromName":"卡簿","smtpHost":"smtp.example.test","smtpPort":465,"smtpUser":"mailer","smtpPassword":%q,"smtpSecurity":"tls","cfAccount":"","cfToken":""}}`
+const smtpSettings = `{"siteURL":"https://cards.example.test/","registration":%t,"mail":{"provider":"smtp","from":"noreply@example.test","fromName":"卡组","smtpHost":"smtp.example.test","smtpPort":465,"smtpUser":"mailer","smtpPassword":%q,"smtpSecurity":"tls","cfAccount":"","cfToken":""}}`
 
 func settingsBody(registration bool, password string) string {
 	return fmt.Sprintf(smtpSettings, registration, password)
@@ -250,7 +250,7 @@ func TestSettingsAndEmail(t *testing.T) {
 		t.Fatal("the SMTP password was sent back")
 	}
 	view := decode[settingsView](t, saved)
-	if view.SiteURL != "https://cards.example.test" || !view.Registration || !view.SMTPPasswordSet || !view.MailReady || view.Mail.FromName != "卡簿" {
+	if view.SiteURL != "https://cards.example.test" || !view.Registration || !view.SMTPPasswordSet || !view.MailReady || view.Mail.FromName != "卡组" {
 		t.Fatalf("saved settings %+v", view)
 	}
 	call(member, "POST", "/api/register", `{"email":"member@example.test","password":"member-password"}`, 200) // open now

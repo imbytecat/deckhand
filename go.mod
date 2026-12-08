@@ -1,4 +1,4 @@
-module cardfolio
+module deckhand
 
 go 1.27.4
 

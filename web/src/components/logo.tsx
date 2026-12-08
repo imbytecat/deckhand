@@ -25,7 +25,7 @@ export function Logo({ className }: { className?: string }) {
     <span className={cn('flex items-center gap-2.5 font-semibold tracking-tight', className)}>
       <LogoMark />
       <span className="text-[15px]">
-        Cardfolio <span className="font-normal text-muted-foreground">卡簿</span>
+        Deckhand <span className="font-normal text-muted-foreground">卡组</span>
       </span>
     </span>
   )

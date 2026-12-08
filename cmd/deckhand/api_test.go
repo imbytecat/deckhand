@@ -94,7 +94,7 @@ func TestAPIKeysAndExpenses(t *testing.T) {
 	call(browser, "POST", "/api/me/keys", `{"name":" "}`, "", 400)
 	created := call(browser, "POST", "/api/me/keys", `{"name":"快捷指令"}`, "", 201)
 	token := text(created["token"])
-	if !strings.HasPrefix(token, "cf_") || len(token) != keyLength {
+	if !strings.HasPrefix(token, "dh_") || len(token) != keyLength {
 		t.Fatalf("token %q", token)
 	}
 	var keys []apiKey
@@ -107,7 +107,7 @@ func TestAPIKeysAndExpenses(t *testing.T) {
 
 	anon := http.DefaultClient
 	call(anon, "GET", "/api/v1/cards", "", "", 401)
-	call(anon, "GET", "/api/v1/cards", "", "cf_"+strings.Repeat("0", 64), 401)
+	call(anon, "GET", "/api/v1/cards", "", "dh_"+strings.Repeat("0", 64), 401)
 	call(anon, "GET", "/api/me/keys", "", token, 401) // keys never reach session endpoints
 
 	expense := func(res map[string]json.RawMessage) Expense {

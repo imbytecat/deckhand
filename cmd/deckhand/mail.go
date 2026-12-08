@@ -74,7 +74,7 @@ func (m MailSettings) sender() string {
 	if m.FromName != "" {
 		return m.FromName
 	}
-	return "Cardfolio 卡簿"
+	return "Deckhand 卡组"
 }
 
 func sendSMTP(ctx context.Context, cfg MailSettings, m Message) error {
@@ -167,7 +167,7 @@ func sendCloudflare(ctx context.Context, cfg MailSettings, m Message) error {
 func layout(lines []string, link, label string) string {
 	var b strings.Builder
 	b.WriteString(`<div style="font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#18181b;line-height:1.6">`)
-	b.WriteString(`<p style="font-weight:600;font-size:16px">Cardfolio 卡簿</p>`)
+	b.WriteString(`<p style="font-weight:600;font-size:16px">Deckhand 卡组</p>`)
 	for _, l := range lines {
 		b.WriteString("<p>" + html.EscapeString(l) + "</p>")
 	}
@@ -181,23 +181,23 @@ func layout(lines []string, link, label string) string {
 
 func resetEmail(siteURL, to, token, valid string) Message {
 	link := siteURL + "/reset/" + token
-	lines := []string{"你好，", "有人请求重置你在 Cardfolio 的登录密码。点击下面的链接设置新密码，链接 " + valid + "内有效，只能使用一次。", "如果不是你本人操作，忽略这封邮件即可，密码不会改变。"}
-	return Message{To: to, Subject: "重置你的 Cardfolio 密码", Text: strings.Join(lines, "\n\n") + "\n\n" + link + "\n", HTML: layout(lines, link, "设置新密码")}
+	lines := []string{"你好，", "有人请求重置你在 Deckhand 的登录密码。点击下面的链接设置新密码，链接 " + valid + "内有效，只能使用一次。", "如果不是你本人操作，忽略这封邮件即可，密码不会改变。"}
+	return Message{To: to, Subject: "重置你的 Deckhand 密码", Text: strings.Join(lines, "\n\n") + "\n\n" + link + "\n", HTML: layout(lines, link, "设置新密码")}
 }
 
 func welcomeEmail(siteURL, to, admin, token string) Message {
 	link := siteURL + "/reset/" + token
-	lines := []string{"你好，", admin + " 为你在 Cardfolio 创建了账户，登录邮箱是 " + to + "。", "点击下面的链接设置密码，链接 3 天内有效，只能使用一次。过期的话，在登录页点“忘记密码？”重新获取。"}
-	return Message{To: to, Subject: "你的 Cardfolio 账户已创建", Text: strings.Join(lines, "\n\n") + "\n\n" + link + "\n", HTML: layout(lines, link, "设置密码")}
+	lines := []string{"你好，", admin + " 为你在 Deckhand 创建了账户，登录邮箱是 " + to + "。", "点击下面的链接设置密码，链接 3 天内有效，只能使用一次。过期的话，在登录页点“忘记密码？”重新获取。"}
+	return Message{To: to, Subject: "你的 Deckhand 账户已创建", Text: strings.Join(lines, "\n\n") + "\n\n" + link + "\n", HTML: layout(lines, link, "设置密码")}
 }
 
 func inviteEmail(siteURL, to, owner, token string) Message {
 	link := siteURL + "/invite/" + token
-	lines := []string{"你好，", owner + " 在 Cardfolio 邀请你查看 TA 记给你的分账。", "打开下面的链接，登录或注册后接受邀请，就能查看 TA 划给你的消费、你的还款和待还金额。链接 7 天内有效，只能使用一次。"}
+	lines := []string{"你好，", owner + " 在 Deckhand 邀请你查看 TA 记给你的分账。", "打开下面的链接，登录或注册后接受邀请，就能查看 TA 划给你的消费、你的还款和待还金额。链接 7 天内有效，只能使用一次。"}
 	return Message{To: to, Subject: owner + " 邀请你查看分账", Text: strings.Join(lines, "\n\n") + "\n\n" + link + "\n", HTML: layout(lines, link, "查看邀请")}
 }
 
 func testEmail(to string) Message {
-	lines := []string{"这是一封测试邮件。", "能收到它，说明 Cardfolio 的邮件设置可以正常发信，找回密码和分账邀请都会通过这个渠道发送。"}
-	return Message{To: to, Subject: "Cardfolio 测试邮件", Text: strings.Join(lines, "\n\n") + "\n", HTML: layout(lines, "", "")}
+	lines := []string{"这是一封测试邮件。", "能收到它，说明 Deckhand 的邮件设置可以正常发信，找回密码和分账邀请都会通过这个渠道发送。"}
+	return Message{To: to, Subject: "Deckhand 测试邮件", Text: strings.Join(lines, "\n\n") + "\n", HTML: layout(lines, "", "")}
 }

@@ -78,7 +78,7 @@ function Docs({ origin }: { origin: string }) {
             ))}
           </dl>
         </div>
-        <Snippet title="示例" text={example(origin, 'cf_…')} />
+        <Snippet title="示例" text={example(origin, 'dh_…')} />
       </div>
     </details>
   )

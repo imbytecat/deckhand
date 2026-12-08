@@ -60,7 +60,7 @@ export function UserMenu({ email, admin }: { email: string; admin: boolean }) {
           <AvatarFallback className="rounded-lg bg-primary text-primary-foreground">{email[0]?.toUpperCase()}</AvatarFallback>
         </Avatar>
         <span className="grid flex-1 text-left text-sm leading-tight">
-          <span className="truncate font-medium">我的卡簿</span>
+          <span className="truncate font-medium">我的卡组</span>
           <span className="truncate text-xs text-muted-foreground">{email}</span>
         </span>
         <ChevronsUpDown className="ml-auto size-4 text-muted-foreground" />
@@ -73,7 +73,7 @@ export function UserMenu({ email, admin }: { email: string; admin: boolean }) {
         {admin && (
           <DropdownMenuItem render={<Link to={inAdmin ? '/' : '/admin'} onClick={() => setOpenMobile(false)} />}>
             {inAdmin ? <ArrowLeft /> : <ShieldCheck />}
-            {inAdmin ? '返回卡簿' : '管理后台'}
+            {inAdmin ? '返回卡组' : '管理后台'}
           </DropdownMenuItem>
         )}
         <DropdownMenuSub>
@@ -118,7 +118,7 @@ function AppSidebar({ email, admin }: { email: string; admin: boolean }) {
                 <LogoMark className="size-7! text-foreground group-data-[collapsible=icon]:size-4!" />
               </span>
               <span className="font-semibold tracking-tight">
-                Cardfolio <span className="font-normal text-muted-foreground">卡簿</span>
+                Deckhand <span className="font-normal text-muted-foreground">卡组</span>
               </span>
             </SidebarMenuButton>
           </SidebarMenuItem>

@@ -1,4 +1,4 @@
-# Cardfolio 卡簿
+# Deckhand 卡组
 
 自托管的多币种信用卡管家：卡片、账单、消费、年费和权益集中管理。每个账户独立登录，数据保存在你自己部署的服务器上。
 
@@ -46,9 +46,9 @@ mise run dev
 
 每个账户的卡包是一份 JSON（`schema: 2`），存在 `wallets` 表里。写入时须带上当前版本（`If-Match`），服务端会完整校验后再保存：币种必须属于对应卡片，权益类型和计数必须匹配，使用记录不能超出有效期。
 
-表结构用 [goose](https://github.com/pressly/goose) 迁移管理，迁移文件在 `cmd/cardfolio/migrations`，随二进制内置，启动时自动执行。
+表结构用 [goose](https://github.com/pressly/goose) 迁移管理，迁移文件在 `cmd/deckhand/migrations`，随二进制内置，启动时自动执行。
 
-数据库内容（包括邮件设置里的密码）可由服务器管理员读取。请限制数据目录及备份的访问权限。整站备份用管理后台的「下载备份」，或停止服务后复制 SQLite 文件；不要直接复制正在运行的数据库。恢复时停止服务，用备份文件替换 `CARDFOLIO_DB` 指向的文件再启动。每个用户也可以在「设置 → 卡包备份」导出自己的卡包，并用导出的文件恢复。
+数据库内容（包括邮件设置里的密码）可由服务器管理员读取。请限制数据目录及备份的访问权限。整站备份用管理后台的「下载备份」，或停止服务后复制 SQLite 文件；不要直接复制正在运行的数据库。恢复时停止服务，用备份文件替换 `DECKHAND_DB` 指向的文件再启动。每个用户也可以在「设置 → 卡包备份」导出自己的卡包，并用导出的文件恢复。
 
 ## API
 
@@ -65,7 +65,7 @@ mise run dev
 
 ```sh
 curl -X POST https://你的域名/api/v1/expenses \
-  -H "Authorization: Bearer cf_…" \
+  -H "Authorization: Bearer dh_…" \
   -H "Content-Type: application/json" \
   -d '{"card":"8821","amount":"128.50","name":"星巴克","ref":"sms-20261128-001"}'
 ```
@@ -83,30 +83,30 @@ mise run start
 
 - `GET /healthz` 检查服务和数据库，正常时返回 200，可用于容器或进程管理器的健康检查。
 - 收到 SIGINT/SIGTERM 时会先处理完进行中的请求再退出。
-- 所有响应带有安全响应头：严格的 Content-Security-Policy（不允许外部脚本和 eval）、禁止被嵌入框架、`nosniff` 和同源 Referrer；设置 `CARDFOLIO_SECURE_COOKIE=1` 时还会发送 HSTS。
+- 所有响应带有安全响应头：严格的 Content-Security-Policy（不允许外部脚本和 eval）、禁止被嵌入框架、`nosniff` 和同源 Referrer；设置 `DECKHAND_SECURE_COOKIE=1` 时还会发送 HSTS。
 - 日志是 `log/slog` 结构化文本，输出到标准错误。
 
 | 环境变量 | 默认值 | 用途 |
 | --- | --- | --- |
-| CARDFOLIO_ADDR | 127.0.0.1:8080 | 监听地址 |
-| CARDFOLIO_DB | data/cardfolio.db | SQLite 文件路径 |
-| CARDFOLIO_SECURE_COOKIE | 未设置 | 在 HTTPS 反向代理之后设为 1：Cookie 只走 HTTPS，并发送 HSTS |
+| DECKHAND_ADDR | 127.0.0.1:8080 | 监听地址 |
+| DECKHAND_DB | data/deckhand.db | SQLite 文件路径 |
+| DECKHAND_SECURE_COOKIE | 未设置 | 在 HTTPS 反向代理之后设为 1：Cookie 只走 HTTPS，并发送 HSTS |
 
 部署后先打开站点创建管理员账户（在此之前，任何能访问站点的人都可以抢先创建，所以请尽快完成）。然后从头像菜单进入管理后台，按「概览」里的上线检查逐项设置：在「站点」填写站点地址（邮件里的链接指向这里，不取自请求头），在「邮件」选择发信方式：
 
 - **SMTP**：服务器、端口、加密方式、用户名和密码。常见组合是 465 + SSL/TLS 或 587 + STARTTLS。
 - **Cloudflare**：先在 Cloudflare 控制台的 Email Service 里添加并验证发信域名，再创建带有「Email Sending: Edit」权限的 API Token，填写账户 ID 和 Token。发件地址须属于已验证的域名。
 
-没有配置邮件时，管理员在「用户」里重置密码或新建账户会得到一个一次性链接，需要自己转交。管理员本人忘了密码或失去了管理员身份，可以在服务器上（使用同一个 `CARDFOLIO_DB`）运行：
+没有配置邮件时，管理员在「用户」里重置密码或新建账户会得到一个一次性链接，需要自己转交。管理员本人忘了密码或失去了管理员身份，可以在服务器上（使用同一个 `DECKHAND_DB`）运行：
 
 ```sh
-./cardfolio reset-password user@example.com   # 输出 1 小时内有效的重置链接
-./cardfolio make-admin user@example.com       # 把账户设为管理员
+./deckhand reset-password user@example.com   # 输出 1 小时内有效的重置链接
+./deckhand make-admin user@example.com       # 把账户设为管理员
 ```
 
 ## 下载与发布
 
-在 [GitHub Releases](https://github.com/imbytecat/cardfolio/releases) 下载对应平台的压缩包，用 `checksums.txt` 校验后运行 `./cardfolio`（Windows 为 `cardfolio.exe`），然后打开 <http://localhost:8080>。
+在 [GitHub Releases](https://github.com/imbytecat/deckhand/releases) 下载对应平台的压缩包，用 `checksums.txt` 校验后运行 `./deckhand`（Windows 为 `deckhand.exe`），然后打开 <http://localhost:8080>。
 
 向 main 推送或提交 PR 时，GitHub Actions 会运行测试和生产构建。推送 `v` 开头的标签后，GoReleaser 会构建六个平台的包并发布。本地可以用 `mise exec -- goreleaser release --snapshot --clean` 验证。
 

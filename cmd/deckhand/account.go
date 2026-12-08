@@ -109,7 +109,7 @@ func (s server) issueReset(userID, ttl int64) (string, error) {
 	return token, err
 }
 
-// resetLink is the `cardfolio reset-password <email>` command: it prints a one-hour link instead of setting a password.
+// resetLink is the `deckhand reset-password <email>` command: it prints a one-hour link instead of setting a password.
 func resetLink(db *sql.DB, email string) (string, error) {
 	s := server{db: db}
 	var id int64

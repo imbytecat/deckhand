@@ -58,7 +58,7 @@ export function AdminLayout() {
         ) : (
           <div className="grid min-h-svh place-items-center p-6">
             <EmptyState icon={ShieldOff} title="需要管理员权限" description="只有管理员可以进入管理后台。" className="w-full max-w-md">
-              <Button render={<Link to="/" />}>返回卡簿</Button>
+              <Button render={<Link to="/" />}>返回卡组</Button>
             </EmptyState>
           </div>
         )

@@ -40,7 +40,7 @@ function ForgotForm({ email: initial, onBack }: { email: string; onBack: () => v
         <div className="space-y-3 rounded-2xl bg-muted/60 p-4 text-sm leading-relaxed text-muted-foreground">
           <p>请联系管理员，在管理后台为你生成重置链接，打开链接设置新密码。</p>
           <p>
-            管理员自己忘了密码，可以在服务器上运行 <code className="font-mono text-xs text-foreground">cardfolio reset-password 邮箱</code>，打开它给出的链接。
+            管理员自己忘了密码，可以在服务器上运行 <code className="font-mono text-xs text-foreground">deckhand reset-password 邮箱</code>，打开它给出的链接。
           </p>
         </div>
       ) : forgot.isSuccess ? (

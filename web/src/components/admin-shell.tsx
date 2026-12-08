@@ -30,7 +30,7 @@ function AdminSidebar({ email }: { email: string }) {
                 <LogoMark className="size-7! text-foreground group-data-[collapsible=icon]:size-4!" />
               </span>
               <span className="grid leading-tight">
-                <span className="font-semibold tracking-tight">Cardfolio</span>
+                <span className="font-semibold tracking-tight">Deckhand</span>
                 <span className="text-xs text-muted-foreground">管理后台</span>
               </span>
             </SidebarMenuButton>
@@ -74,7 +74,7 @@ export function AdminShell({ email, children }: { email: string; children: React
           <span className="text-sm font-medium md:hidden">管理后台</span>
           <Button size="sm" variant="ghost" className="ml-auto" render={<Link to="/" />}>
             <ArrowLeft />
-            返回卡簿
+            返回卡组
           </Button>
         </header>
         <div className="mx-auto w-full max-w-5xl flex-1 px-4 pt-6 pb-12 md:px-8 md:pt-8">{children}</div>

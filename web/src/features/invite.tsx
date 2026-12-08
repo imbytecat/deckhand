@@ -33,7 +33,7 @@ export function InvitePage() {
             <p className="text-sm text-muted-foreground">{info.error.message}</p>
           </div>
           <Button variant="outline" render={<Link to="/" />}>
-            打开卡簿
+            打开卡组
           </Button>
         </div>
       </AuthFrame>

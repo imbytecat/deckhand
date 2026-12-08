@@ -15,7 +15,7 @@ import (
 // API keys let scripts and shortcuts act on one account's wallet.
 // Only a SHA-256 hash is stored; the token itself is shown once, at creation.
 const (
-	keyPrefix = "cf_"
+	keyPrefix = "dh_"
 	keyLength = len(keyPrefix) + 64
 	maxKeys   = 20
 )

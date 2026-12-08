@@ -27,7 +27,7 @@ func TestCloudflareMail(t *testing.T) {
 	defer func(api string) { cloudflareAPI = api }(cloudflareAPI)
 	cloudflareAPI = cf.URL + "/client/v4"
 	account := strings.Repeat("0f", 16)
-	cfg := MailSettings{Provider: "cloudflare", From: "noreply@example.test", FromName: "卡簿", CFAccount: account, CFToken: "cf-token"}
+	cfg := MailSettings{Provider: "cloudflare", From: "noreply@example.test", FromName: "卡组", CFAccount: account, CFToken: "cf-token"}
 
 	if err := sendCloudflare(context.Background(), cfg, resetEmail("https://cards.example.test", "to@example.test", "abc", "1 小时")); err != nil {
 		t.Fatal(err)
@@ -36,7 +36,7 @@ func TestCloudflareMail(t *testing.T) {
 		t.Fatalf("request %s %q", path, auth)
 	}
 	from, _ := body["from"].(map[string]any)
-	if from["address"] != "noreply@example.test" || from["name"] != "卡簿" || fmt.Sprint(body["to"]) != "[to@example.test]" ||
+	if from["address"] != "noreply@example.test" || from["name"] != "卡组" || fmt.Sprint(body["to"]) != "[to@example.test]" ||
 		!strings.Contains(fmt.Sprint(body["text"]), "https://cards.example.test/reset/abc") || !strings.Contains(fmt.Sprint(body["html"]), "/reset/abc") || body["subject"] == "" {
 		t.Fatalf("payload %v", body)
 	}
@@ -109,7 +109,7 @@ func fakeSMTP(t *testing.T) (int, chan string) {
 
 func TestSMTPMail(t *testing.T) {
 	port, session := fakeSMTP(t)
-	cfg := MailSettings{Provider: "smtp", From: "noreply@example.test", FromName: "卡簿", SMTPHost: "127.0.0.1", SMTPPort: port, SMTPSecurity: "none"}
+	cfg := MailSettings{Provider: "smtp", From: "noreply@example.test", FromName: "卡组", SMTPHost: "127.0.0.1", SMTPPort: port, SMTPSecurity: "none"}
 	if err := sendSMTP(context.Background(), cfg, inviteEmail("https://cards.example.test", "to@example.test", "owner@example.test", "abc")); err != nil {
 		t.Fatal(err)
 	}

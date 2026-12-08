@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cardfolio/web"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -27,6 +26,8 @@ import (
 	"github.com/go-chi/httprate"
 	"github.com/unrolled/secure"
 	"golang.org/x/crypto/bcrypt"
+
+	"deckhand/web"
 )
 
 type server struct {
@@ -72,7 +73,7 @@ func readBody(w http.ResponseWriter, r *http.Request, out any) bool {
 }
 
 func sessionHash(r *http.Request) []byte {
-	c, err := r.Cookie("cardfolio_session")
+	c, err := r.Cookie("deckhand_session")
 	if err != nil || len(c.Value) != 64 {
 		return nil
 	}
@@ -110,7 +111,7 @@ func (s server) envelope(w http.ResponseWriter, a account) {
 	reply(w, 200, map[string]any{"email": a.Email, "admin": s.isAdmin(a.ID), "version": a.Version, "revision": tag, "data": a.Data})
 }
 func (s server) setCookie(w http.ResponseWriter, r *http.Request, value string, age int) {
-	http.SetCookie(w, &http.Cookie{Name: "cardfolio_session", Value: value, Path: "/", MaxAge: age, HttpOnly: true, Secure: s.secure || r.TLS != nil, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: "deckhand_session", Value: value, Path: "/", MaxAge: age, HttpOnly: true, Secure: s.secure || r.TLS != nil, SameSite: http.SameSiteLaxMode})
 }
 func (s server) auth(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 8192)
@@ -411,18 +412,18 @@ func spa(assets fs.FS) http.Handler {
 var version = "dev"
 
 const usage = `用法：
-  cardfolio                          启动服务
-  cardfolio reset-password <邮箱>    生成 1 小时内有效的重置链接
-  cardfolio make-admin <邮箱>        把账户设为管理员
-  cardfolio -version                 显示版本
+  deckhand                          启动服务
+  deckhand reset-password <邮箱>    生成 1 小时内有效的重置链接
+  deckhand make-admin <邮箱>        把账户设为管理员
+  deckhand -version                 显示版本
 `
 
 func main() {
-	showVersion := flag.Bool("version", false, "print the Cardfolio version")
+	showVersion := flag.Bool("version", false, "print the Deckhand version")
 	flag.Usage = func() { fmt.Fprint(flag.CommandLine.Output(), usage) }
 	flag.Parse()
 	if *showVersion {
-		fmt.Println("Cardfolio", version)
+		fmt.Println("Deckhand", version)
 		return
 	}
 	args := flag.Args()
@@ -431,9 +432,9 @@ func main() {
 		os.Exit(2)
 	}
 
-	path := os.Getenv("CARDFOLIO_DB")
+	path := os.Getenv("DECKHAND_DB")
 	if path == "" {
-		path = "data/cardfolio.db"
+		path = "data/deckhand.db"
 	}
 	db, err := openDB(path)
 	if err != nil {
@@ -456,11 +457,11 @@ func main() {
 		fmt.Printf("在浏览器打开下面的链接，为 %s 设置新密码（1 小时内有效，只能使用一次；设置后其他设备会退出登录）：\n%s\n", email, link)
 		return
 	}
-	addr := os.Getenv("CARDFOLIO_ADDR")
+	addr := os.Getenv("DECKHAND_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"
 	}
-	s := server{db: db, secure: os.Getenv("CARDFOLIO_SECURE_COOKIE") == "1"}
+	s := server{db: db, secure: os.Getenv("DECKHAND_SECURE_COOKIE") == "1"}
 	httpServer := http.Server{Addr: addr, Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16384}
 
 	// Finish in-flight requests on SIGINT/SIGTERM before the database closes.
@@ -474,11 +475,11 @@ func main() {
 			slog.Error("shutdown", "err", err)
 		}
 	}()
-	slog.Info("Cardfolio listening", "addr", addr, "version", version)
+	slog.Info("Deckhand listening", "addr", addr, "version", version)
 	if err := httpServer.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		fatal("serve", err)
 	}
-	slog.Info("Cardfolio stopped")
+	slog.Info("Deckhand stopped")
 }
 
 func fatal(msg string, err error) {

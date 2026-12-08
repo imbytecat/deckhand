@@ -14,7 +14,7 @@ depends = ["dev:api", "dev:web"]
 
 [tasks."dev:api"]
 hide = true
-run = "go build -o bin/cardfolio ./cmd/cardfolio && exec ./bin/cardfolio"
+run = "go build -o bin/deckhand ./cmd/deckhand && exec ./bin/deckhand"
 
 [tasks."dev:web"]
 hide = true
@@ -22,7 +22,7 @@ run = "pnpm --dir web run dev"
 
 [tasks.build]
 description = "Build the web client and server"
-run = ["pnpm --dir web run build", "go build -tags embedded -o bin/cardfolio ./cmd/cardfolio"]
+run = ["pnpm --dir web run build", "go build -tags embedded -o bin/deckhand ./cmd/deckhand"]
 
 [tasks.test]
 description = "Test, type-check and lint the server and the web client, and look for unused code"
@@ -38,4 +38,4 @@ run = [
 
 [tasks.start]
 description = "Serve the production build"
-run = "./bin/cardfolio"
+run = "./bin/deckhand"

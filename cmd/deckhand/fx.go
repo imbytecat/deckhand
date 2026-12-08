@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"cardfolio/web"
+	"deckhand/web"
 )
 
 // currencyDigits is shared with the web client through web/src/data/currencies.json.

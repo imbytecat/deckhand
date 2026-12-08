@@ -38,7 +38,7 @@ export const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: (n, e) => !(e instanceof APIError && e.status < 500 && e.status > 0) && n < 2 } },
 })
 
-const tabs = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('cardfolio')
+const tabs = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('deckhand')
 if (tabs) tabs.onmessage = () => void queryClient.invalidateQueries({ queryKey: ['account'] })
 
 const accountQuery = queryOptions({

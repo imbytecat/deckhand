@@ -202,7 +202,7 @@ func (s server) adminReset(w http.ResponseWriter, r *http.Request, a account) {
 // adminBackup downloads a consistent snapshot of the whole database. Copying the file of a
 // running server can catch a write halfway; VACUUM INTO cannot.
 func (s server) adminBackup(w http.ResponseWriter, r *http.Request, _ account) {
-	dir, err := os.MkdirTemp("", "cardfolio-backup-")
+	dir, err := os.MkdirTemp("", "deckhand-backup-")
 	if err != nil {
 		internal(w, err)
 		return
@@ -220,7 +220,7 @@ func (s server) adminBackup(w http.ResponseWriter, r *http.Request, _ account) {
 	}
 	defer f.Close()
 	w.Header().Set("Content-Type", "application/vnd.sqlite3")
-	w.Header().Set("Content-Disposition", `attachment; filename="cardfolio-`+time.Now().Format("20060102-150405")+`.db"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="deckhand-`+time.Now().Format("20060102-150405")+`.db"`)
 	http.ServeContent(w, r, "", time.Time{}, f)
 }
 
@@ -242,7 +242,7 @@ func (s server) adminDeleteUser(w http.ResponseWriter, r *http.Request, a accoun
 	reply(w, 200, struct{}{})
 }
 
-// makeAdmin is the `cardfolio make-admin <email>` recovery command.
+// makeAdmin is the `deckhand make-admin <email>` recovery command.
 func makeAdmin(db *sql.DB, email string) error {
 	email = strings.ToLower(strings.TrimSpace(email))
 	var id int64

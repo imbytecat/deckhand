@@ -121,7 +121,7 @@ function MailForm({ saved, email }: { saved: SiteSettingsView; email: string }) 
                 <Input id="mail-from" type="email" placeholder="noreply@example.com" {...form.register('from')} />
               </FormField>
               <FormField label="发件人名称" htmlFor="mail-name" error={errors.fromName?.message}>
-                <Input id="mail-name" placeholder="Cardfolio 卡簿" {...form.register('fromName')} />
+                <Input id="mail-name" placeholder="Deckhand 卡组" {...form.register('fromName')} />
               </FormField>
             </FormRow>
           )}

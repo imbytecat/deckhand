@@ -49,7 +49,7 @@ function WalletBackup({ wallet }: { wallet: Wallet }) {
     try {
       if (f.size > 20 * 1024 * 1024) throw new Error('文件超过 20 MB')
       const raw: unknown = JSON.parse(await f.text())
-      if ((raw as { schema?: unknown } | null)?.schema !== 2) throw new Error('这不是 Cardfolio 导出的卡包文件')
+      if ((raw as { schema?: unknown } | null)?.schema !== 2) throw new Error('这不是 Deckhand 导出的卡包文件')
       setRestore({ name: f.name, wallet: normalize(raw) })
     } catch (e) {
       toast.error(e instanceof SyntaxError ? '不是有效的 JSON 文件' : (e as Error).message)
@@ -63,7 +63,7 @@ function WalletBackup({ wallet }: { wallet: Wallet }) {
         <FileUp />
         导入
       </Button>
-      <Button size="sm" variant="outline" onClick={() => download(`cardfolio-${today()}.json`, wallet)}>
+      <Button size="sm" variant="outline" onClick={() => download(`deckhand-${today()}.json`, wallet)}>
         <Download />
         导出
       </Button>
@@ -153,7 +153,7 @@ export function SettingsPage() {
                 导入
               </Button>
               {wallet.templates.length > 0 && (
-                <Button size="sm" variant="ghost" onClick={() => download(`cardfolio-templates-${today()}.json`, wallet.templates)}>
+                <Button size="sm" variant="ghost" onClick={() => download(`deckhand-templates-${today()}.json`, wallet.templates)}>
                   <Download />
                   导出
                 </Button>
