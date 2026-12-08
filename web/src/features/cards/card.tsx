@@ -10,9 +10,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { feeDates } from '@/domain/billing'
 import { networkName, outcomeName, type Card } from '@/domain/model'
 import { byUrgency, yearValue } from '@/domain/perks'
+import { keepState, simLabel } from '@/domain/sims'
 import { templateFromCard } from '@/domain/templates'
 import { ExpenseRow } from '@/features/expenses/expenses'
 import { InfoRow, PerkTile } from '@/features/perks/tiles'
+import { SimLine } from '@/features/sims/sims'
 import { useUpdate, useWallet } from '@/lib/api'
 import { daysUntil, formatDate, formatShort } from '@/lib/dates'
 import { money } from '@/lib/money'
@@ -40,6 +42,35 @@ function Facts({ card }: { card: Card }) {
         </div>
       ))}
     </dl>
+  )
+}
+
+/** Numbers that receive this card's verification codes, and numbers whose fee it pays. */
+function Numbers({ card }: { card: Card }) {
+  const wallet = useWallet()
+  const verify = wallet.sims.filter((s) => s.cardIds.includes(card.id))
+  const autopay = wallet.sims.filter((s) => s.keep.kind === 'cycle' && s.keep.cardId === card.id)
+  // A verification number that is closed or about to go should be replaced at the bank first.
+  const risky = verify.filter((s) => ['closed', 'grace', 'lost'].includes(keepState(s).phase))
+  const groups = [
+    { title: '收验证码的手机号', sims: verify },
+    { title: '用这张卡扣月租的手机号', sims: autopay },
+  ].filter((g) => g.sims.length)
+  if (!groups.length) return null
+  return (
+    <div className="space-y-4">
+      {groups.map((g) => (
+        <div key={g.title} className="space-y-2">
+          <p className="text-xs text-muted-foreground">{g.title}</p>
+          <Panel className="divide-y overflow-hidden">
+            {g.sims.map((s) => (
+              <SimLine key={s.id} sim={s} className="px-4 py-2.5" />
+            ))}
+          </Panel>
+        </div>
+      ))}
+      {risky.length > 0 && <p className="text-xs text-warning">{risky.map(simLabel).join('、')} 已停用或快保不住了，记得到银行改绑验证手机号。</p>}
+    </div>
   )
 }
 
@@ -136,7 +167,7 @@ export function CardPage() {
     <div className="space-y-8">
       <Button variant="ghost" size="sm" className="-ml-2 text-muted-foreground" render={<Link to="/cards" />}>
         <ArrowLeft />
-        卡片
+        信用卡
       </Button>
       <div className="grid grid-cols-1 gap-8 md:grid-cols-[minmax(0,360px)_1fr] md:items-start">
         <CardFace card={card} className="w-full max-w-[420px] shadow-xl" />
@@ -173,6 +204,7 @@ export function CardPage() {
           </div>
           <Facts card={card} />
           {card.note && <p className="rounded-2xl bg-muted/50 px-4 py-3 text-sm text-muted-foreground">{card.note}</p>}
+          <Numbers card={card} />
         </div>
       </div>
 

@@ -23,7 +23,7 @@ import { useUpdate, useWallet } from '@/lib/api'
 function heading(e: Editor): [string, string?] {
   switch (e.kind) {
     case 'card':
-      return e.card ? ['编辑卡片'] : e.template ? [`从模板添加：${e.template.bank} ${e.template.name}`, `将同时添加 ${e.template.perks.length} 项权益`] : ['添加卡片']
+      return e.card ? ['编辑信用卡'] : e.template ? [`从模板添加：${e.template.bank} ${e.template.name}`, `将同时添加 ${e.template.perks.length} 项权益`] : ['添加信用卡']
     case 'perk':
       return e.perk ? ['编辑权益'] : ['添加权益', '额度会按周期自动重置，任务会根据消费自动统计']
     case 'use':

@@ -57,14 +57,14 @@ function AddCardButton() {
     return (
       <Button onClick={() => open({ kind: 'card', onSaved })}>
         <Plus />
-        添加卡片
+        添加信用卡
       </Button>
     )
   return (
     <div className="flex">
       <Button className="rounded-r-none" onClick={() => open({ kind: 'card', onSaved })}>
         <Plus />
-        添加卡片
+        添加信用卡
       </Button>
       <DropdownMenu>
         <DropdownMenuTrigger render={<Button className="rounded-l-none border-l border-l-primary-foreground/20 px-2" aria-label="从模板添加" />}>
@@ -107,7 +107,7 @@ export function CardsPage() {
   return (
     <>
       <PageHeader
-        title="卡片"
+        title="信用卡"
         description={
           !wallet.cards.length ? '添加你的第一张信用卡' : view === 'fees' ? feeSummary(wallet.cards) : `${wallet.cards.length} 张卡，分布在 ${regions.length} 个地区`
         }

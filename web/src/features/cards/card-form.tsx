@@ -101,7 +101,7 @@ export function CardForm({ card, template, onDone }: { card?: Card; template?: T
         cards: upsert(w.cards, next),
         perks: template && !card ? [...w.perks, ...perksFromTemplate(template, next).filter((p) => currencies.includes(p.currency))] : w.perks,
       }),
-      card ? '卡片已更新' : template?.perks.length ? `已添加卡片和 ${template.perks.length} 项权益` : '已添加卡片',
+      card ? '卡片已更新' : template?.perks.length ? `已添加卡片和 ${template.perks.length} 项权益` : '已添加信用卡',
     )
     onDone(next)
   })
@@ -327,7 +327,7 @@ export function CardForm({ card, template, onDone }: { card?: Card; template?: T
           <Textarea id="note" rows={2} placeholder="选填，例如核卡批次、分行口径" {...form.register('note')} />
         </FormField>
       </FormBody>
-      <FormFooter pending={pending} submitLabel={card ? '保存' : '添加卡片'} onDelete={remove} deleteLabel="删除卡片" deleteWarning="将同时删除这张卡的账单、消费和专属权益" />
+      <FormFooter pending={pending} submitLabel={card ? '保存' : '添加信用卡'} onDelete={remove} deleteLabel="删除信用卡" deleteWarning="将同时删除这张卡的账单、消费和专属权益；手机卡上的绑定和自动扣费会解除，充值记录保留" />
     </form>
   )
 }

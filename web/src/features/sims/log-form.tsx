@@ -102,10 +102,12 @@ export function SimLogForm({ sim, log, kind: initialKind, onDone }: { sim: Sim; 
       if (!value) return setError('用信用卡付款时金额须大于 0')
       const booked = conversion.book()
       if (typeof booked === 'string') return setError(booked)
-      const label = kind === 'plan' ? name.trim() : kind === 'use' && name.trim() ? name.trim() : logKindName[kind]
+      const auto = (k: SimLogKind, n: string) => `${simLabel(sim)} ${k === 'plan' ? n : logKindName[k]}`.slice(0, 120)
+      // A name given to the expense itself survives edits to the entry.
+      const renamed = linked && log && linked.name !== auto(log.kind, log.name)
       expense = {
         ...(linked?.ref && { ref: linked.ref }),
-        id: linked?.id ?? uid(), cardId: card.id, name: `${simLabel(sim)} ${label}`.slice(0, 120), date, from: currency, to, original: value, ...booked,
+        id: linked?.id ?? uid(), cardId: card.id, name: renamed ? linked.name : auto(kind, name.trim()), date, from: currency, to, original: value, ...booked,
         ...(linked?.shares && { shares: linked.shares.map((s) => ({ ...s, amount: Math.min(s.amount, booked.settled) })) }),
       }
     }

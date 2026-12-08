@@ -1,20 +1,28 @@
 import { useState } from 'react'
+import { CardChip } from '@/components/card-face'
 import { ConversionPanel } from '@/components/conversion'
+import { useEditor } from '@/components/editor-context'
 import { FormBody, FormField, FormFooter, FormRow } from '@/components/form'
 import { PersonDot } from '@/components/person-avatar'
 import { CardSelect, CurrencySelect, DatePicker, MoneyInput } from '@/components/pickers'
+import { SimAvatar } from '@/components/sim-face'
+import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { removeExpense, uid, upsert, type Expense, type Share } from '@/domain/model'
+import { logKindName, simLabel, simPayment } from '@/domain/sims'
 import { useConversion } from '@/hooks/use-conversion'
 import { useUpdate, useWallet } from '@/lib/api'
-import { today } from '@/lib/dates'
+import { formatFullDate, today } from '@/lib/dates'
 import { amountInput, money, parseAmount } from '@/lib/money'
 import { cn } from '@/lib/utils'
 
 export function ExpenseForm({ expense, cardId, onDone }: { expense?: Expense; cardId?: string; onDone: () => void }) {
   const wallet = useWallet()
+  const open = useEditor()
   const { update, pending } = useUpdate()
+  // A top-up or plan recorded on a SIM owns the card, date and amount of the expense it created.
+  const paid = expense && simPayment(wallet, expense.id)
   const recent = [...wallet.expenses].sort((a, b) => b.date.localeCompare(a.date))
   const [card, setCard] = useState(expense?.cardId ?? cardId ?? recent[0]?.cardId ?? wallet.cards[0].id)
   const current = wallet.cards.find((c) => c.id === card) ?? wallet.cards[0]
@@ -68,35 +76,61 @@ export function ExpenseForm({ expense, cardId, onDone }: { expense?: Expense; ca
   return (
     <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col" noValidate>
       <FormBody>
-        <FormField label="付款卡片">
-          <CardSelect
-            cards={wallet.cards}
-            value={current.id}
-            onChange={(id) => {
-              setCard(id)
-              setTo('')
-              setActual('')
-            }}
-          />
-        </FormField>
-        <FormField label="消费金额" htmlFor="amount">
-          <div className="flex gap-2">
-            <CurrencySelect compact value={from} onChange={(c) => { setFrom(c); setActual('') }} className="w-24 shrink-0" />
-            <MoneyInput id="amount" value={amount} onChange={setAmount} currency={from} />
+        {paid && (
+          <div className="flex items-center gap-3 rounded-2xl bg-muted/50 p-3">
+            <SimAvatar sim={paid.sim} />
+            <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+              来自 {simLabel(paid.sim)} 的{logKindName[paid.log.kind]}记录；卡片、日期和金额请在记录里修改
+            </p>
+            <Button type="button" size="sm" variant="outline" onClick={() => open({ kind: 'simlog', sim: paid.sim, log: paid.log })}>
+              编辑记录
+            </Button>
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            {quick.map((c) => (
-              <button
-                type="button"
-                key={c}
-                onClick={() => { setFrom(c); setActual('') }}
-                className={cn('rounded-full px-2.5 py-0.5 text-xs transition-colors', c === from ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:text-foreground')}
-              >
-                {c}
-              </button>
-            ))}
-          </div>
-        </FormField>
+        )}
+        {paid ? (
+          <FormRow>
+            <FormField label="付款卡片">
+              <CardChip card={current} className="h-9 text-sm" />
+            </FormField>
+            <FormField label="消费金额">
+              <p className="tabular flex h-9 items-center text-sm font-medium">
+                {money(original ?? 0, from)} · {formatFullDate(date)}
+              </p>
+            </FormField>
+          </FormRow>
+        ) : (
+          <>
+            <FormField label="付款卡片">
+              <CardSelect
+                cards={wallet.cards}
+                value={current.id}
+                onChange={(id) => {
+                  setCard(id)
+                  setTo('')
+                  setActual('')
+                }}
+              />
+            </FormField>
+            <FormField label="消费金额" htmlFor="amount">
+              <div className="flex gap-2">
+                <CurrencySelect compact value={from} onChange={(c) => { setFrom(c); setActual('') }} className="w-24 shrink-0" />
+                <MoneyInput id="amount" value={amount} onChange={setAmount} currency={from} />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {quick.map((c) => (
+                  <button
+                    type="button"
+                    key={c}
+                    onClick={() => { setFrom(c); setActual('') }}
+                    className={cn('rounded-full px-2.5 py-0.5 text-xs transition-colors', c === from ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:text-foreground')}
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+            </FormField>
+          </>
+        )}
         {current.currencies.length > 1 && (
           <FormField label="入账账户" hint="多币种卡按哪个币种账户入账">
             <ToggleGroup value={[to]} onValueChange={(x) => x[0] && (setTo(x[0] as string), setActual(''))} variant="outline" size="sm" spacing={0}>
@@ -109,9 +143,11 @@ export function ExpenseForm({ expense, cardId, onDone }: { expense?: Expense; ca
           </FormField>
         )}
         <FormRow>
-          <FormField label="消费日期">
-            <DatePicker value={date} onChange={(d) => d && setDate(d)} max={today()} />
-          </FormField>
+          {!paid && (
+            <FormField label="消费日期">
+              <DatePicker value={date} onChange={(d) => d && setDate(d)} max={today()} />
+            </FormField>
+          )}
           <FormField label="说明" htmlFor="name">
             <Input id="name" list="expense-names" value={name} onChange={(e) => setName(e.target.value)} placeholder="例如 东京晚餐" />
             <datalist id="expense-names">
@@ -152,7 +188,7 @@ export function ExpenseForm({ expense, cardId, onDone }: { expense?: Expense; ca
         )}
         {error && <p className="text-sm text-destructive">{error}</p>}
       </FormBody>
-      <FormFooter pending={pending} submitLabel={expense ? '保存' : '记录'} onDelete={remove} />
+      <FormFooter pending={pending} submitLabel={expense ? '保存' : '记录'} onDelete={remove} deleteWarning={paid ? '手机卡上的记录会保留，只是不再关联这笔消费' : undefined} />
     </form>
   )
 }

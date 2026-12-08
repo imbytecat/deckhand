@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { getRouteApi } from '@tanstack/react-router'
-import { Check, ListChecks, Plug, Search, ShoppingBag, X } from 'lucide-react'
+import { CardSim, Check, ListChecks, Plug, Search, ShoppingBag, X } from 'lucide-react'
 import { CardChip } from '@/components/card-face'
 import { useEditor } from '@/components/editor-context'
 import { EmptyState, PageHeader, Panel } from '@/components/page'
@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { Card, Expense } from '@/domain/model'
+import { simLabel, simPayment } from '@/domain/sims'
 import { assign } from '@/domain/split'
 import { useUpdate, useWallet } from '@/lib/api'
 import { formatDate } from '@/lib/dates'
@@ -33,6 +34,8 @@ export function ExpenseRow({
   expense, card, showCard = true, selected, onToggle,
 }: { expense: Expense; card: Card; showCard?: boolean; selected?: boolean; onToggle?: () => void }) {
   const open = useEditor()
+  const wallet = useWallet()
+  const paid = simPayment(wallet, expense.id)
   const foreign = expense.from !== expense.to
   const selecting = onToggle !== undefined
   return (
@@ -57,6 +60,11 @@ export function ExpenseRow({
           {expense.ref && (
             <span title="通过 API 推送" className="shrink-0 text-muted-foreground">
               <Plug className="size-3.5" />
+            </span>
+          )}
+          {paid && (
+            <span title={`手机卡 ${simLabel(paid.sim)} 的记录`} className="shrink-0 text-muted-foreground">
+              <CardSim className="size-3.5" />
             </span>
           )}
         </p>

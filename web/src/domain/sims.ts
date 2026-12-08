@@ -1,6 +1,6 @@
 import { daysUntil, formatShort, isISODate, shiftDays, shiftMonths, today, type ISODate } from '@/lib/dates'
 import { money } from '@/lib/money'
-import type { Keep, KeepKind, Sim, SimLog, SimLogKind } from './model'
+import type { Keep, KeepKind, Sim, SimLog, SimLogKind, Wallet } from './model'
 import type { Status } from './perks'
 
 type Schedule = Pick<Keep, 'every' | 'unit'>
@@ -335,4 +335,18 @@ export function yearCost(sims: Sim[], on: ISODate = today()) {
     for (let k = firstFrom(keep.since, keep, start, false), d = nth(keep.since, k, keep); d <= end; d = nth(keep.since, ++k, keep)) add(s.currency, keep.fee)
   }
   return totals
+}
+
+// Wallets are immutable snapshots, so each one is indexed once.
+const payments = new WeakMap<Wallet, Map<string, { sim: Sim; log: SimLog }>>()
+
+/** The SIM log entry a card expense paid for, if any. */
+export function simPayment(w: Wallet, expenseId: string) {
+  let paid = payments.get(w)
+  if (!paid) {
+    paid = new Map()
+    for (const sim of w.sims) for (const log of sim.logs) if (log.expenseId) paid.set(log.expenseId, { sim, log })
+    payments.set(w, paid)
+  }
+  return paid.get(expenseId)
 }

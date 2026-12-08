@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { agenda } from './agenda'
 import { log, sim, wallet } from './fixtures'
-import { activePlans, byUrgency, keepAdvice, keepState, keepText, ledger, nextValidity, yearCost } from './sims'
+import { activePlans, byUrgency, keepAdvice, keepState, keepText, ledger, nextValidity, simPayment, yearCost } from './sims'
 
 // The four rules the presets cover, modelled on real numbers.
 const ultra = sim({ kind: 'cycle', fee: 300, every: 30, unit: 'day', since: '2026-11-01', grace: 30 }, [
@@ -124,4 +124,11 @@ describe('plans, costs and reminders', () => {
     const plan = agenda(wallet({ sims: [celcom] }), '2026-12-08').find((i) => i.kind === 'plan')
     expect(plan).toMatchObject({ title: '漫游 7 天 5GB', detail: 'CelcomDigi · 1 天后到期', tone: 'info', target: { simId: 'celcom' } })
   })
+})
+
+test('an expense knows the SIM entry it paid for', () => {
+  const paid = { ...ultra, logs: [...ultra.logs, log('topup', '2026-12-01', { id: 'card', amount: 1000, expenseId: 'e1' })] }
+  const w = wallet({ sims: [club, paid] })
+  expect(simPayment(w, 'e1')).toMatchObject({ sim: { id: 'ultra' }, log: { id: 'card' } })
+  expect(simPayment(w, 'e2')).toBeUndefined()
 })
