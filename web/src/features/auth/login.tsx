@@ -96,7 +96,7 @@ export function SignInForm({ onForgot, setup, invite }: { onForgot?: (email: str
         <div className="space-y-1.5">
           <h1 className="text-2xl font-semibold tracking-tight">{setup ? '创建管理员账户' : mode === 'login' ? '欢迎回来' : '创建账户'}</h1>
           <p className="text-sm text-muted-foreground">
-            {setup ? '这是这个站点的第一个账户，会成为管理员。之后可以在管理后台添加其他人。' : '管理信用卡、账单、年费和每一项权益。'}
+            {setup ? '这是这个站点的第一个账户，会成为管理员。之后可以在管理后台添加其他人。' : '管理信用卡和手机卡：账单、年费、权益和保号。'}
           </p>
         </div>
       )}

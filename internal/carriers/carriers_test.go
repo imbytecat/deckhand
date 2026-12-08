@@ -135,6 +135,8 @@ func newUpstream(t *testing.T) *upstream {
 			w.Write([]byte("<html>not a png</html>"))
 		case strings.HasPrefix(r.URL.Path, "/icons/worldwide/many-"):
 			w.Write(pngBytes)
+		case strings.HasPrefix(r.URL.Path, "/icons/worldwide/big-"):
+			w.Write(append(append([]byte{}, pngBytes...), make([]byte, 200<<10)...))
 		default:
 			http.NotFound(w, r)
 		}
@@ -265,6 +267,10 @@ func TestIcon(t *testing.T) {
 	if _, err = d.Icon(ctx, "234/missing"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("upstream 404: %v", err)
 	}
+	before = u.total()
+	if _, err = d.Icon(ctx, "234/missing"); !errors.Is(err, ErrNotFound) || u.total() != before {
+		t.Fatalf("missing icon asked upstream again: %v", err)
+	}
 	if _, err = d.Icon(ctx, "234/o2"); err == nil || errors.Is(err, ErrNotFound) {
 		t.Fatalf("non-PNG body accepted: %v", err)
 	}
@@ -285,5 +291,18 @@ func TestIconCacheEvictsOldest(t *testing.T) {
 	_, newest := d.icons[fmt.Sprintf("worldwide/many-%d", maxIcons)]
 	if len(d.icons) != maxIcons || len(d.order) != maxIcons || oldest || !newest {
 		t.Fatalf("cache holds %d icons, oldest kept: %v", len(d.icons), oldest)
+	}
+}
+
+func TestIconCacheIsBoundedInBytes(t *testing.T) {
+	d := New(newUpstream(t).URL)
+	for i := range 100 {
+		if _, err := d.Icon(context.Background(), fmt.Sprintf("worldwide/big-%d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, newest := d.icons["worldwide/big-99"]
+	if d.size > maxCacheBytes || len(d.icons) >= 100 || len(d.icons) != len(d.order) || !newest {
+		t.Fatalf("cache holds %d icons in %d bytes", len(d.icons), d.size)
 	}
 }

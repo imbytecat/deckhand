@@ -22,13 +22,18 @@ import (
 )
 
 const (
-	defaultBase  = "https://operator-icons.pages.dev"
-	catalogTTL   = 24 * time.Hour
-	maxIcons     = 256
-	maxMatches   = 12
-	maxListing   = 60
-	maxCatalog   = 1 << 20
-	maxIconBytes = 1 << 20
+	defaultBase = "https://operator-icons.pages.dev"
+	catalogTTL  = 24 * time.Hour
+	maxIcons    = 256
+	maxMatches  = 12
+	maxListing  = 60
+	maxCatalog  = 1 << 20
+	// Operator icons are small PNGs; the cache stays bounded however many are asked for.
+	maxIconBytes  = 256 << 10
+	maxCacheBytes = 16 << 20
+	// Upstream has no icon for these references; asking again within the hour is not worth it.
+	missTTL   = time.Hour
+	maxMisses = 1024
 )
 
 // regionMCCs maps an ISO 3166 alpha-2 region to the mobile country codes of its catalogs.
@@ -63,6 +68,8 @@ type Directory struct {
 	catalogs map[string]catalogEntry
 	icons    map[string][]byte
 	order    []string // icon references, oldest first
+	size     int      // bytes held in icons
+	misses   map[string]time.Time
 }
 
 type catalogEntry struct {
@@ -90,7 +97,7 @@ func New(base string) *Directory {
 	if base == "" {
 		base = defaultBase
 	}
-	return &Directory{base: strings.TrimRight(base, "/"), client: &http.Client{Timeout: 8 * time.Second}, catalogs: map[string]catalogEntry{}, icons: map[string][]byte{}}
+	return &Directory{base: strings.TrimRight(base, "/"), client: &http.Client{Timeout: 8 * time.Second}, catalogs: map[string]catalogEntry{}, icons: map[string][]byte{}, misses: map[string]time.Time{}}
 }
 
 func (d *Directory) get(ctx context.Context, path string, limit int64) (body []byte, status int, err error) {
@@ -345,9 +352,13 @@ func (d *Directory) Icon(ctx context.Context, ref string) ([]byte, error) {
 	}
 	d.mu.Lock()
 	cached, ok := d.icons[ref]
+	missing := time.Now().Before(d.misses[ref])
 	d.mu.Unlock()
 	if ok {
 		return cached, nil
+	}
+	if missing {
+		return nil, ErrNotFound
 	}
 	body, status, err := d.get(ctx, "/icons/"+ref+".png", maxIconBytes)
 	if err != nil {
@@ -355,6 +366,12 @@ func (d *Directory) Icon(ctx context.Context, ref string) ([]byte, error) {
 	}
 	switch {
 	case status == 404:
+		d.mu.Lock()
+		if len(d.misses) >= maxMisses {
+			clear(d.misses)
+		}
+		d.misses[ref] = time.Now().Add(missTTL)
+		d.mu.Unlock()
 		return nil, ErrNotFound
 	case status != 200:
 		return nil, fmt.Errorf("icon %s: status %d", ref, status)
@@ -364,12 +381,14 @@ func (d *Directory) Icon(ctx context.Context, ref string) ([]byte, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if _, ok := d.icons[ref]; !ok {
-		if len(d.order) >= maxIcons {
+		for len(d.order) > 0 && (len(d.order) >= maxIcons || d.size+len(body) > maxCacheBytes) {
+			d.size -= len(d.icons[d.order[0]])
 			delete(d.icons, d.order[0])
 			d.order = d.order[1:]
 		}
 		d.icons[ref] = body
 		d.order = append(d.order, ref)
+		d.size += len(body)
 	}
 	return body, nil
 }

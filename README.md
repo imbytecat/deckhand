@@ -1,10 +1,14 @@
 # Deckhand 卡组
 
-自托管的多币种信用卡管家：卡片、账单、消费、年费和权益集中管理。每个账户独立登录，数据保存在你自己部署的服务器上。
+自托管的玩卡助手：信用卡和手机卡集中管理。信用卡的账单、消费、年费和权益，手机号的保号、余额和套餐，都在一处。每个账户独立登录，数据保存在你自己部署的服务器上。
 
 ## 功能
 
-- **卡片**：按真实比例渲染卡面，提供 11 种主题，也可以上传自己的卡面图片。支持 Visa、Mastercard、银联、American Express、JCB、Discover 和 Diners Club 的标识。常用地区一键选择，地区会自动带出结算币种，外币账户用 chip 添加。
+- **信用卡**：按真实比例渲染卡面，提供 11 种主题，也可以上传自己的卡面图片。支持 Visa、Mastercard、银联、American Express、JCB、Discover 和 Diners Club 的标识。常用地区一键选择，地区会自动带出结算币种，外币账户用 chip 添加。
+- **手机卡**：实体卡和 eSIM 都能记。输入带国家代码的号码会自动识别地区和余额币种，运营商图标按名称自动匹配，没有合适的就用国旗。
+  - **保号规则**有四种通用写法，都可以设宽限期：无需保号；按周期扣费（每月或每 N 天，从余额或信用卡扣）；定期使用（多久内要有一次使用、充值或买套餐，可以选哪些算数，例如只认买套餐）；有效期制（充值延长有效期，可按固定天数自动推算）。常见写法一键套用，字段都能再改。
+  - 记下充值、套餐、使用和余额后，会推算当前余额、下次扣费和保号截止日：从余额扣费时，余额不够的那一期就是截止日，补充值后从当天重新起算。截止前两周开始在总览提醒，过了截止日在宽限期内继续提醒；漫游套餐快到期也会提醒。
+  - 用信用卡付的充值和套餐会同时记成那张卡的消费，两边保持一致。号码可以关联收验证码的信用卡和其他账户，卡片页也能看到哪些号码在给它收验证码，换号或停用前心里有数。
 - **权益**分三类，各有对应的交互：
   - **可用额度**：用一次少一次，例如贵宾厅 6 次/年、每月 $10 打车额度。按自然月/季/半年/年或用卡年度自动重置，也支持"每月 2 次、每年最多 6 次"这样的双层上限。可以一键记录使用。
   - **达标任务**：例如年费刷免、首刷礼。根据关联卡片的消费记录自动统计笔数和金额，支持"单笔至少"门槛，个别交易可以排除，也可以手动补记。
@@ -29,6 +33,14 @@
 前端使用 React 19、TypeScript 7、Vite 8、Tailwind CSS 4 和 shadcn/ui（Base UI，Rhea 风格），配合 TanStack Router/Query、React Hook Form + Zod、date-fns、Vitest 和 oxlint。卡组织标识来自 [react-svg-credit-card-payment-icons](https://github.com/marcovoliveira/react-svg-credit-card-payment-icons)。
 
 后端是 Go 单二进制，内嵌前端，用 SQLite（modernc，无 CGO）存储，bcrypt 存密码，用 HttpOnly Cookie 维持会话。币种代码和小数位由 `web/src/data/currencies.json` 定义（现行 ISO 4217），前后端共用这一份表，金额换算的取整规则在两端完全一致。
+
+手机号的解析和格式化用 [libphonenumber-js](https://github.com/catamphetamine/libphonenumber-js)。运营商图标来自 [NekokoLPA/operator-icons](https://github.com/NekokoLPA/operator-icons)（[NekokoLPA](https://github.com/iebb/NekokoLPA2) 用的同一套图标）：服务器在需要时从 operator-icons.pages.dev 拉取运营商目录和图标并缓存，浏览器只访问本站。该仓库没有声明许可证，所以图标不随本项目分发。
+
+## 代码结构
+
+- `cmd/deckhand`：命令行入口，启动服务以及服务器上的管理命令。
+- `internal/wallet`：卡包的数据结构和完整校验；`internal/store`：SQLite 连接和迁移；`internal/server`：HTTP 接口、会话和权限；`internal/fx`、`internal/mail`、`internal/carriers`：汇率、邮件和运营商图标。
+- `web/src/app`：路由、页面外壳和编辑弹窗；`components`：通用组件；`domain`：不依赖界面的业务逻辑（账期、权益进度、保号推算、分账等）及其测试；`features/<模块>`：各模块的页面和表单；`hooks`、`lib`：通用的 Hook 和工具。
 
 ## 本地开发
 
@@ -81,6 +93,7 @@ mise run start
 
 生产二进制内置前端，同一端口同时提供页面和 `/api`。部署时持久化并备份 SQLite 文件，并放在 HTTPS 反向代理之后。注册和登录按直连地址限流，每分钟 30 次；找回密码等敏感操作另有限流，同一邮箱每分钟最多收到一封重置邮件。
 
+- 服务器需要访问外网：参考汇率来自 Frankfurter，运营商图标来自 operator-icons.pages.dev。访问不了时，外币消费改为手填入账金额，手机卡改用国旗。
 - `GET /healthz` 检查服务和数据库，正常时返回 200，可用于容器或进程管理器的健康检查。
 - 收到 SIGINT/SIGTERM 时会先处理完进行中的请求再退出。
 - 所有响应带有安全响应头：严格的 Content-Security-Policy（不允许外部脚本和 eval）、禁止被嵌入框架、`nosniff` 和同源 Referrer；设置 `DECKHAND_SECURE_COOKIE=1` 时还会发送 HSTS。
