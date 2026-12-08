@@ -29,7 +29,7 @@ function simSummary(sim: Sim, state: KeepState) {
   const plan = activePlans(sim).find((p) => p.started)
   return [
     state.balance.amount !== null && `余额 ${money(state.balance.amount, sim.currency)}`,
-    state.deadline && state.phase !== 'lost' && `保号到 ${formatShort(state.deadline)}`,
+    state.phase === 'grace' ? `宽限期到 ${formatShort(state.lost!)}` : state.phase !== 'lost' && state.deadline && `保号到 ${formatShort(state.deadline)}`,
     state.phase === 'auto' && state.next && `${formatShort(state.next)} 扣费`,
     plan?.log.name,
   ].filter(Boolean).join(' · ') || regionName(sim.region)
