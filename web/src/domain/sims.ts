@@ -90,9 +90,6 @@ export type Balance = {
   upcoming: ((n: number) => ISODate) | null
 }
 
-// Within a day: top-ups, then the carrier's scheduled charge, then spending, then a reading of what is left.
-const order: Record<SimLogKind, number> = { topup: 0, plan: 2, use: 2, balance: 3 }
-
 /** Replays the log up to `on`, taking a cycle fee from the balance on each charge date. */
 export function ledger(sim: Sim, on: ISODate = today()): Balance {
   const { keep } = sim
@@ -124,10 +121,11 @@ export function ledger(sim: Sim, on: ISODate = today()): Balance {
     }
   }
 
-  const entries = sim.logs.map((l, i) => ({ l, i })).filter(({ l }) => l.date <= on)
-  entries.sort((a, b) => a.l.date.localeCompare(b.l.date) || order[a.l.kind] - order[b.l.kind] || a.i - b.i)
-  for (const { l } of entries) {
-    charge(l.date, order[l.kind] > 1)
+  // Entries on the same day apply in the order they were recorded (the sort is stable). The day's charge
+  // comes out before the first spending or reading that day; a top-up recorded before them can still pay it.
+  const entries = sim.logs.filter((l) => l.date <= on).sort((a, b) => a.date.localeCompare(b.date))
+  for (const l of entries) {
+    charge(l.date, l.kind !== 'topup')
     if (l.kind === 'topup') {
       // The balance becomes known with the first top-up; that day's charge comes out of it.
       if (amount === null && charging) k = firstFrom(anchor, keep, l.date, false)

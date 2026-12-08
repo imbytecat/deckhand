@@ -32,6 +32,15 @@ describe('balance', () => {
     expect(keepState(sim(keep, [log('topup', '2026-12-01', { amount: 300 })]), '2026-12-02')).toMatchObject({ covered: 0, next: '2026-12-31', deadline: '2026-12-31' })
     expect(keepState(sim(keep, [log('balance', '2026-12-01', { amount: 300 })]), '2026-12-02')).toMatchObject({ covered: 1, next: '2026-12-31', deadline: '2027-01-30' })
   })
+  test('entries on the same day apply in the order they were recorded', () => {
+    const keep = { kind: 'cycle', fee: 300, every: 30, unit: 'day', since: '2026-11-01' } as const
+    // The balance noted when the number was added, then a top-up that day.
+    const topped = sim(keep, [log('balance', '2026-12-08', { amount: 0 }), log('topup', '2026-12-08', { amount: 1000 })])
+    expect(keepState(topped, '2026-12-08')).toMatchObject({ balance: { amount: 1000 }, covered: 3, deadline: '2027-03-31' })
+    // A reading taken after a top-up is what was left.
+    const read = sim(keep, [log('topup', '2026-12-08', { amount: 1000 }), log('balance', '2026-12-08', { amount: 400 })])
+    expect(ledger(read, '2026-12-08').amount).toBe(400)
+  })
   test('spending past the balance is flagged until the next reading', () => {
     const s = sim({}, [log('topup', '2026-01-01', { amount: 500 }), log('use', '2026-01-05', { amount: 800, fromBalance: true })])
     expect(ledger(s, '2026-01-10')).toMatchObject({ amount: 0, uncertain: true })
