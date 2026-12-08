@@ -1,5 +1,5 @@
+import type { Person } from '@/domain/model'
 import { cn } from '@/lib/utils'
-import type { Person } from '@/lib/model'
 import { personDot, personTone } from './person-tones'
 
 /** A person's initial on their colour, for places that also show the name. */

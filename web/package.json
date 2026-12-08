@@ -24,6 +24,7 @@
     "cn": "^0.5.2",
     "country-to-currency": "^3.0.2",
     "date-fns": "^4.4.0",
+    "libphonenumber-js": "^1.13.18",
     "lucide-react": "^1.82.0",
     "next-themes": "^0.4.6",
     "react": "^19.3.1",

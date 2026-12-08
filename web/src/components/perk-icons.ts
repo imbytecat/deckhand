@@ -3,7 +3,7 @@ import {
   Award, BadgePercent, BedDouble, CarTaxiFront, Gift, Luggage, Plane, ReceiptText, ShieldCheck,
   ShoppingBag, Sofa, Sparkles, Stethoscope, Utensils,
 } from 'lucide-react'
-import type { PerkIcon } from '@/lib/model'
+import type { PerkIcon } from '@/domain/model'
 
 export const perkIcons: Record<PerkIcon, { icon: LucideIcon; name: string; tone: string }> = {
   lounge: { icon: Sofa, name: '贵宾厅', tone: 'bg-violet-500/12 text-violet-600 dark:text-violet-300' },

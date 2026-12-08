@@ -1,4 +1,4 @@
-import type { PersonColor } from '@/lib/model'
+import type { PersonColor } from '@/domain/model'
 
 export const personTone: Record<PersonColor, string> = {
   rose: 'bg-rose-500/15 text-rose-700 dark:text-rose-300',

@@ -8,7 +8,7 @@ import { ThemeProvider } from 'next-themes'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { queryClient } from '@/lib/api'
-import { router } from '@/router'
+import { router } from '@/app/router'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -8,8 +8,8 @@ import { JCBFlatRoundedIcon, JCBLogoIcon } from 'react-svg-credit-card-payment-i
 import { MastercardFlatRoundedIcon, MastercardLogoIcon } from 'react-svg-credit-card-payment-icons/mastercard'
 import { UnionPayFlatRoundedIcon, UnionPayLogoIcon } from 'react-svg-credit-card-payment-icons/unionpay'
 import { VisaFlatRoundedIcon, VisaLogoIcon } from 'react-svg-credit-card-payment-icons/visa'
+import { lightThemes, networkName, type Card, type Network } from '@/domain/model'
 import { cn } from '@/lib/utils'
-import { networkName, type Card, type Network, type Theme } from '@/lib/model'
 
 type Icon = ComponentType<SVGProps<SVGSVGElement>>
 const badges: Record<Exclude<Network, 'Other'>, Icon> = {
@@ -26,7 +26,6 @@ const marks: Record<Exclude<Network, 'Other'>, { icon: Icon; tint: boolean; heig
   Discover: { icon: DiscoverLogoIcon, tint: true, height: 'h-[10cqw]' },
   Diners: { icon: DinersClubLogoIcon, tint: true, height: 'h-[11cqw]' },
 }
-const lightThemes = new Set<Theme>(['titanium', 'champagne', 'sakura'])
 
 /** Small payment-network badge for lists and pickers. */
 export function NetworkBadge({ network, className }: { network: Network; className?: string }) {

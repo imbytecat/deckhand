@@ -1,5 +1,5 @@
+import type { PerkIcon } from '@/domain/model'
 import { cn } from '@/lib/utils'
-import type { PerkIcon } from '@/lib/model'
 import { perkIcons } from './perk-icons'
 
 export function PerkGlyph({ icon, className }: { icon: PerkIcon; className?: string }) {

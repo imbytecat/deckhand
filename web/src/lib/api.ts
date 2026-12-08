@@ -1,8 +1,8 @@
-import { QueryClient, queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { QueryClient, keepPreviousData, queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
+import { SchemaError, asWallet, type Expense, type Network, type Settlement, type Wallet } from '@/domain/model'
 import { today } from './dates'
 import { convert, decimalRate } from './money'
-import { normalize, type Expense, type Network, type Settlement, type Wallet } from './model'
 
 export type Account = { email: string; admin: boolean; revision: string; data: Wallet }
 
@@ -35,7 +35,7 @@ async function request<T>(path: string, init: { method?: string; body?: unknown;
 }
 
 export const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: (n, e) => !(e instanceof APIError && e.status < 500 && e.status > 0) && n < 2 } },
+  defaultOptions: { queries: { retry: (n, e) => !(e instanceof SchemaError) && !(e instanceof APIError && e.status < 500 && e.status > 0) && n < 2 } },
 })
 
 const tabs = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('deckhand')
@@ -46,7 +46,7 @@ const accountQuery = queryOptions({
   queryFn: async (): Promise<Account | null> => {
     try {
       const a = await request<Account>('me/wallet')
-      return { ...a, data: normalize(a.data) }
+      return { ...a, data: asWallet(a.data) }
     } catch (e) {
       if (e instanceof APIError && e.status === 401) return null
       throw e
@@ -112,7 +112,7 @@ function forgetAccountData(client: QueryClient) {
 
 function signedIn(client: QueryClient, a: Account) {
   forgetAccountData(client)
-  const account: Account = { ...a, data: normalize(a.data) }
+  const account: Account = { ...a, data: asWallet(a.data) }
   client.setQueryData(accountQuery.queryKey, account)
   tabs?.postMessage('auth')
 }
@@ -190,6 +190,19 @@ export function useRates(base: string, date: string, enabled = true) {
     enabled: enabled && !!base && !!date,
     staleTime: Infinity,
     retry: false,
+  })
+}
+
+export type CarrierIcon = { icon: string; name: string }
+/** Operator icons for a region from the server's catalog proxy, best match for `name` first. */
+export function useCarrierIcons(region: string, name: string, enabled = true) {
+  return useQuery({
+    queryKey: ['carriers', region, name.trim().toLowerCase()],
+    queryFn: () => request<CarrierIcon[]>('carriers?' + new URLSearchParams({ region, name: name.trim() })),
+    enabled: enabled && /^[A-Z]{2}$/.test(region),
+    staleTime: 60 * 60 * 1000,
+    retry: false,
+    placeholderData: keepPreviousData,
   })
 }
 

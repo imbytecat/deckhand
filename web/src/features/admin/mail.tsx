@@ -5,13 +5,13 @@ import { Link } from '@tanstack/react-router'
 import { Send, TriangleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import { z } from 'zod'
+import { FormField, FormRow } from '@/components/form'
 import { PageHeader, Panel, ToneBadge } from '@/components/page'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { useAccount, useAdminActions, useSiteSettings, type MailProvider, type SiteSettingsView } from '@/lib/api'
-import { FormField, FormRow } from '../forms/shared'
 
 const providers: { value: MailProvider; label: string }[] = [
   { value: '', label: '不发邮件' },

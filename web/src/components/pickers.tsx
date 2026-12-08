@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { CalendarDays, Check, ChevronsUpDown, Globe, X } from 'lucide-react'
 import { zhCN } from 'react-day-picker/locale'
+import { CardChip, NetworkBadge } from '@/components/card-face'
 import { Button } from '@/components/ui/button'
 import { Calendar } from '@/components/ui/calendar'
 import {
@@ -11,10 +12,9 @@ import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@/
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { CardChip, NetworkBadge } from '@/components/card-face'
+import type { Card } from '@/domain/model'
 import { formatFullDate, fromISO, toISO } from '@/lib/dates'
 import { commonCurrencies, currencies, currencyName, symbol } from '@/lib/money'
-import type { Card } from '@/lib/model'
 import { allRegions, commonRegions, regionName } from '@/lib/regions'
 import { cn } from '@/lib/utils'
 
@@ -165,6 +165,108 @@ export function RegionPicker({ value, onChange }: { value: string; onChange: (co
           </ComboboxList>
         </ComboboxContent>
       </Combobox>
+    </div>
+  )
+}
+
+/** Several regions as removable chips, e.g. where a roaming plan works. */
+export function RegionChips({ value, onChange }: { value: string[]; onChange: (codes: string[]) => void }) {
+  const [query, setQuery] = useState('')
+  const groups = grouped('常用', commonRegions, '全部地区', allRegions)
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {value.map((code) => (
+        <span key={code} className="inline-flex h-7 items-center gap-1 rounded-full bg-secondary pr-1 pl-2.5 text-xs font-medium">
+          {regionName(code)}
+          <button type="button" aria-label={'移除 ' + regionName(code)} onClick={() => onChange(value.filter((c) => c !== code))}
+            className="grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-background hover:text-foreground">
+            <X className="size-3" />
+          </button>
+        </span>
+      ))}
+      <Combobox
+        items={groups}
+        multiple
+        value={value}
+        onValueChange={(v) => onChange(v as string[])}
+        itemToStringLabel={(c: string) => `${regionName(c)} ${c}`}
+        inputValue={query}
+        onInputValueChange={setQuery}
+      >
+        <ComboboxTrigger render={<Button type="button" variant="ghost" size="sm" className="text-muted-foreground" />}>
+          <Globe />
+          {value.length ? '添加' : '添加地区'}
+        </ComboboxTrigger>
+        <ComboboxContent className="min-w-60">
+          <ComboboxInput showTrigger={false} placeholder="搜索国家或地区" />
+          <ComboboxEmpty>没有匹配的地区</ComboboxEmpty>
+          <ComboboxList>
+            {(group: Group) => (
+              <ComboboxGroup key={group.value} items={group.items}>
+                <ComboboxLabel>{group.value}</ComboboxLabel>
+                <ComboboxCollection>
+                  {(code: string) => (
+                    <ComboboxItem key={code} value={code}>
+                      <span className="flex-1">{regionName(code)}</span>
+                      <span className="text-xs text-muted-foreground">{code}</span>
+                    </ComboboxItem>
+                  )}
+                </ComboboxCollection>
+              </ComboboxGroup>
+            )}
+          </ComboboxList>
+        </ComboboxContent>
+      </Combobox>
+    </div>
+  )
+}
+
+/** Free-text tags: Enter or comma adds one, the chip's button removes it. */
+export function TagsInput({
+  value, onChange, placeholder, max = 30, maxLength = 80, suggestions = [],
+}: { value: string[]; onChange: (tags: string[]) => void; placeholder?: string; max?: number; maxLength?: number; suggestions?: string[] }) {
+  const [text, setText] = useState('')
+  const add = (raw: string) => {
+    const tag = raw.trim().slice(0, maxLength)
+    if (tag && !value.includes(tag) && value.length < max) onChange([...value, tag])
+    setText('')
+  }
+  const offered = suggestions.filter((t) => !value.includes(t)).slice(0, 6)
+  return (
+    <div className="space-y-2">
+      <div className="flex min-h-9 flex-wrap items-center gap-1.5 rounded-xl bg-input/50 px-2 py-1.5 focus-within:ring-2 focus-within:ring-ring/50">
+        {value.map((tag) => (
+          <span key={tag} className="inline-flex h-6 max-w-full items-center gap-1 rounded-full bg-background pr-1 pl-2.5 text-xs font-medium shadow-xs">
+            <span className="truncate">{tag}</span>
+            <button type="button" aria-label={'移除 ' + tag} onClick={() => onChange(value.filter((t) => t !== tag))}
+              className="grid size-4 shrink-0 place-items-center rounded-full text-muted-foreground hover:text-foreground">
+              <X className="size-3" />
+            </button>
+          </span>
+        ))}
+        <input
+          value={text}
+          onChange={(e) => (/[,，]/.test(e.target.value) ? add(e.target.value.replace(/[,，]/g, '')) : setText(e.target.value))}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              add(text)
+            } else if (e.key === 'Backspace' && !text && value.length) onChange(value.slice(0, -1))
+          }}
+          onBlur={() => text.trim() && add(text)}
+          placeholder={value.length ? '' : placeholder}
+          className="h-6 min-w-24 flex-1 bg-transparent px-1 text-sm outline-none placeholder:text-muted-foreground"
+        />
+      </div>
+      {offered.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {offered.map((t) => (
+            <button key={t} type="button" onClick={() => add(t)} className="rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground">
+              + {t}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
