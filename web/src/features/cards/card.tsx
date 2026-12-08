@@ -1,8 +1,9 @@
-import { useEffect } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { Link, getRouteApi, useNavigate } from '@tanstack/react-router'
 import { ArrowLeft, Ellipsis, LayoutTemplate, Pencil, Plus, ShoppingBag } from 'lucide-react'
 import { CardFace } from '@/components/card-face'
 import { useEditor } from '@/components/editor-context'
+import { RegionLabel } from '@/components/flag'
 import { Panel, Section, ToneBadge } from '@/components/page'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -18,20 +19,19 @@ import { SimLine } from '@/features/sims/sims'
 import { useUpdate, useWallet } from '@/lib/api'
 import { daysUntil, formatDate, formatShort } from '@/lib/dates'
 import { money } from '@/lib/money'
-import { regionName } from '@/lib/regions'
 import { BillRow, MissingStatements } from './bills'
 
 const route = getRouteApi('/_app/cards/$cardId')
 
 function Facts({ card }: { card: Card }) {
   const fee = feeDates(card)
-  const facts: [string, string][] = [
+  const facts: [string, ReactNode][] = [
     ['账单日', card.statementDay ? `每月 ${card.statementDay} 日` : '未设置'],
     ['还款日', card.dueDay ? (card.dueMode === 'after' ? `账单日后 ${card.dueDay} 天` : `每月 ${card.dueDay} 日`) : '未设置'],
     ['年费', card.fee === null ? '待核实' : card.fee === 0 ? '免年费' : money(card.fee, card.currencies[0], { trim: true })],
     ['下次年费日', fee ? `${formatShort(fee.next.date)}（${daysUntil(fee.next.date)} 天后）` : '未设置'],
     ['结算币种', card.currencies.join(' / ')],
-    ['发卡地区', regionName(card.region)],
+    ['发卡地区', <RegionLabel key="region" code={card.region} />],
   ]
   return (
     <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3">

@@ -22,6 +22,7 @@
     "@tanstack/react-router": "^1.170.46",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
+    "country-flag-icons": "^1.6.20",
     "country-to-currency": "^3.0.2",
     "date-fns": "^4.4.0",
     "libphonenumber-js": "^1.13.18",

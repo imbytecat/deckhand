@@ -1,9 +1,10 @@
-import { useEffect } from 'react'
+import { Fragment, useEffect, type ReactNode } from 'react'
 import { Link, getRouteApi, useNavigate } from '@tanstack/react-router'
 import { ArrowLeft, Ellipsis, Pencil, Plus, PowerOff, RotateCcw } from 'lucide-react'
 import { CardChip } from '@/components/card-face'
 import { CopyButton } from '@/components/copy-button'
 import { useEditor } from '@/components/editor-context'
+import { RegionFlags, RegionLabel } from '@/components/flag'
 import { Panel, Section, StatusBadge, ToneBadge } from '@/components/page'
 import { SimFace } from '@/components/sim-face'
 import { Button } from '@/components/ui/button'
@@ -13,16 +14,15 @@ import { activePlans, dataText, keepAdvice, keepState, keepStatus, keepText, log
 import { useUpdate, useWallet } from '@/lib/api'
 import { daysUntil, formatDate, formatFullDate, formatShort, today } from '@/lib/dates'
 import { money } from '@/lib/money'
-import { flag, formatPhone } from '@/lib/phone'
-import { regionName } from '@/lib/regions'
+import { formatPhone } from '@/lib/phone'
 import { cn } from '@/lib/utils'
 
 const route = getRouteApi('/_app/sims/$simId')
 const actions: [SimLogKind, string][] = [['use', '记一次使用'], ['topup', '充值'], ['plan', '买套餐'], ['balance', '记余额']]
 
 function Facts({ sim }: { sim: Sim }) {
-  const facts: [string, string][] = [
-    ['号码地区', `${flag(sim.region)} ${regionName(sim.region)}`],
+  const facts: [string, ReactNode][] = [
+    ['号码地区', <RegionLabel key="region" code={sim.region} />],
     ['形态', sim.form === 'esim' ? 'eSIM' : '实体卡'],
     ['余额币种', sim.currency],
     ...(sim.device ? [['所在设备', sim.device] as [string, string]] : []),
@@ -111,11 +111,15 @@ function LogRow({ sim, log }: { sim: Sim; log: SimLog }) {
   const expense = log.expenseId ? wallet.expenses.find((e) => e.id === log.expenseId) : undefined
   const card = expense && wallet.cards.find((c) => c.id === expense.cardId)
   const sign = log.kind === 'topup' ? '+' : log.fromBalance ? '−' : ''
-  const detail = [
-    log.kind === 'plan' && [dataText(log.data), log.regions.map(flag).join(''), log.end && `${formatShort(log.start)} – ${formatShort(log.end)}`].filter(Boolean).join(' · '),
+  // How it was paid, then what a plan covers, then the rest.
+  const parts: ReactNode[] = [
+    card ? <CardChip card={card} showBank={false} className="align-middle" /> : log.fromBalance ? '从余额扣' : log.kind !== 'balance' && '其他方式',
+    log.regions.length > 0 && <RegionFlags codes={log.regions} className="align-middle" />,
+    dataText(log.data),
+    log.end && `${formatShort(log.start)} – ${formatShort(log.end)}`,
     log.until && `有效期至 ${formatShort(log.until)}`,
     log.note,
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean)
   return (
     <button type="button" onClick={() => open({ kind: 'simlog', sim, log })} className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50">
       <div className="tabular w-10 shrink-0 text-center leading-tight">
@@ -128,8 +132,12 @@ function LogRow({ sim, log }: { sim: Sim; log: SimLog }) {
           <span className="truncate">{log.name || (log.kind === 'balance' ? '余额读数' : '')}</span>
         </p>
         <p className="mt-0.5 truncate text-xs text-muted-foreground">
-          {card ? <CardChip card={card} showBank={false} className="align-middle" /> : log.fromBalance ? '从余额扣' : log.kind === 'balance' ? '' : '其他方式'}
-          {detail && (card || log.fromBalance || log.kind !== 'balance' ? ' · ' : '') + detail}
+          {parts.map((part, i) => (
+            <Fragment key={i}>
+              {i > 0 && ' · '}
+              {part}
+            </Fragment>
+          ))}
         </p>
       </div>
       <p className={cn('tabular shrink-0 text-sm font-semibold', log.kind === 'topup' && 'text-success')}>
@@ -221,7 +229,8 @@ export function SimPage() {
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium">{log.name}</p>
                   <p className="tabular truncate text-xs text-muted-foreground">
-                    {[dataText(log.data), log.regions.map(flag).join(''), `${formatShort(log.start)} – ${formatShort(log.end)}`].filter(Boolean).join(' · ')}
+                    <RegionFlags codes={log.regions} className="mr-1.5 align-middle" />
+                    {[dataText(log.data), `${formatShort(log.start)} – ${formatShort(log.end)}`].filter(Boolean).join(' · ')}
                   </p>
                 </div>
                 <ToneBadge tone={started ? (days <= 2 ? 'warn' : 'info') : 'muted'}>

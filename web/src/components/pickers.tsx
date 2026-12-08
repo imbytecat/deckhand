@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useRef, useState, type RefObject } from 'react'
 import { CalendarDays, Check, ChevronsUpDown, Globe, X } from 'lucide-react'
 import { zhCN } from 'react-day-picker/locale'
 import { CardChip, NetworkBadge } from '@/components/card-face'
+import { Flag } from '@/components/flag'
 import { Button } from '@/components/ui/button'
 import { Calendar } from '@/components/ui/calendar'
 import {
@@ -15,7 +16,8 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import type { Card } from '@/domain/model'
 import { formatFullDate, fromISO, toISO } from '@/lib/dates'
 import { commonCurrencies, currencies, currencyName, symbol } from '@/lib/money'
-import { allRegions, commonRegions, regionName } from '@/lib/regions'
+import { dialCode, phoneExample, phoneRegions, phoneText, readPhone, type PhoneEntry } from '@/lib/phone'
+import { allRegions, commonRegions, regionKeywords, regionName } from '@/lib/regions'
 import { cn } from '@/lib/utils'
 
 type Group = { value: string; items: string[] }
@@ -110,7 +112,7 @@ export function CurrencyChips({ value, onChange, exclude }: { value: string[]; o
         inputValue={query}
         onInputValueChange={setQuery}
       >
-        <ComboboxTrigger render={<Button type="button" variant="ghost" size="sm" className="text-muted-foreground" />}>
+        <ComboboxTrigger aria-label="添加外币账户" render={<Button type="button" variant="ghost" size="sm" className="text-muted-foreground" />}>
           {value.length ? '添加' : '添加外币账户'}
         </ComboboxTrigger>
         <ComboboxContent className="min-w-64">
@@ -120,6 +122,16 @@ export function CurrencyChips({ value, onChange, exclude }: { value: string[]; o
         </ComboboxContent>
       </Combobox>
     </div>
+  )
+}
+
+function RegionItem({ code, detail = code }: { code: string; detail?: string }) {
+  return (
+    <ComboboxItem value={code}>
+      <Flag code={code} />
+      <span className="flex-1 truncate">{regionName(code)}</span>
+      <span className="tabular text-xs text-muted-foreground">{detail}</span>
+    </ComboboxItem>
   )
 }
 
@@ -138,6 +150,7 @@ export function RegionPicker({ value, onChange }: { value: string; onChange: (co
       >
         {[...commonRegions, ...extra].map((code) => (
           <ToggleGroupItem key={code} value={code} className="rounded-full px-3">
+            <Flag code={code} />
             {regionName(code)}
           </ToggleGroupItem>
         ))}
@@ -146,23 +159,16 @@ export function RegionPicker({ value, onChange }: { value: string; onChange: (co
         items={allRegions}
         value={value}
         onValueChange={(v) => v && onChange(v as string)}
-        itemToStringLabel={(c: string) => `${regionName(c)} ${c}`}
+        itemToStringLabel={regionKeywords}
       >
-        <ComboboxTrigger render={<Button type="button" variant="ghost" size="sm" className="text-muted-foreground" />}>
+        <ComboboxTrigger aria-label="更多地区" render={<Button type="button" variant="ghost" size="sm" className="text-muted-foreground" />}>
           <Globe />
           更多
         </ComboboxTrigger>
         <ComboboxContent className="min-w-60">
-          <ComboboxInput showTrigger={false} placeholder="搜索国家或地区" />
+          <ComboboxInput showTrigger={false} placeholder="搜索中英文名或代码" />
           <ComboboxEmpty>没有匹配的地区</ComboboxEmpty>
-          <ComboboxList>
-            {(code: string) => (
-              <ComboboxItem key={code} value={code}>
-                <span className="flex-1">{regionName(code)}</span>
-                <span className="text-xs text-muted-foreground">{code}</span>
-              </ComboboxItem>
-            )}
-          </ComboboxList>
+          <ComboboxList>{(code: string) => <RegionItem key={code} code={code} />}</ComboboxList>
         </ComboboxContent>
       </Combobox>
     </div>
@@ -176,7 +182,8 @@ export function RegionChips({ value, onChange }: { value: string[]; onChange: (c
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {value.map((code) => (
-        <span key={code} className="inline-flex h-7 items-center gap-1 rounded-full bg-secondary pr-1 pl-2.5 text-xs font-medium">
+        <span key={code} className="inline-flex h-7 items-center gap-1.5 rounded-full bg-secondary pr-1 pl-2.5 text-xs font-medium">
+          <Flag code={code} />
           {regionName(code)}
           <button type="button" aria-label={'移除 ' + regionName(code)} onClick={() => onChange(value.filter((c) => c !== code))}
             className="grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-background hover:text-foreground">
@@ -189,29 +196,22 @@ export function RegionChips({ value, onChange }: { value: string[]; onChange: (c
         multiple
         value={value}
         onValueChange={(v) => onChange(v as string[])}
-        itemToStringLabel={(c: string) => `${regionName(c)} ${c}`}
+        itemToStringLabel={regionKeywords}
         inputValue={query}
         onInputValueChange={setQuery}
       >
-        <ComboboxTrigger render={<Button type="button" variant="ghost" size="sm" className="text-muted-foreground" />}>
+        <ComboboxTrigger aria-label="添加地区" render={<Button type="button" variant="ghost" size="sm" className="text-muted-foreground" />}>
           <Globe />
           {value.length ? '添加' : '添加地区'}
         </ComboboxTrigger>
         <ComboboxContent className="min-w-60">
-          <ComboboxInput showTrigger={false} placeholder="搜索国家或地区" />
+          <ComboboxInput showTrigger={false} placeholder="搜索中英文名或代码" />
           <ComboboxEmpty>没有匹配的地区</ComboboxEmpty>
           <ComboboxList>
             {(group: Group) => (
               <ComboboxGroup key={group.value} items={group.items}>
                 <ComboboxLabel>{group.value}</ComboboxLabel>
-                <ComboboxCollection>
-                  {(code: string) => (
-                    <ComboboxItem key={code} value={code}>
-                      <span className="flex-1">{regionName(code)}</span>
-                      <span className="text-xs text-muted-foreground">{code}</span>
-                    </ComboboxItem>
-                  )}
-                </ComboboxCollection>
+                <ComboboxCollection>{(code: string) => <RegionItem key={code} code={code} />}</ComboboxCollection>
               </ComboboxGroup>
             )}
           </ComboboxList>
@@ -397,6 +397,89 @@ export function MoneyInput({
         placeholder={placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value.replace(/[^\d.,]/g, ''))}
+      />
+    </InputGroup>
+  )
+}
+
+const phoneGroups = grouped('常用', commonRegions, '全部地区', phoneRegions)
+
+/** The button before a phone number: the region's flag and calling code, and a searchable list of regions. */
+function DialCodeSelect({ value, onChange, anchor }: { value: string; onChange: (region: string) => void; anchor: RefObject<HTMLDivElement | null> }) {
+  const dial = dialCode(value)
+  return (
+    <Combobox
+      items={phoneGroups}
+      value={value || null}
+      onValueChange={(c) => c && onChange(c as string)}
+      itemToStringLabel={(c: string) => `${regionKeywords(c)} ${dialCode(c)}`}
+    >
+      <ComboboxTrigger
+        aria-label={value ? `国家或地区：${regionName(value)} ${dial}` : '选择国家或地区'}
+        className="flex h-full shrink-0 items-center gap-1.5 rounded-l-2xl pr-1 pl-2.5 text-sm outline-none focus-visible:bg-muted"
+      >
+        {value ? <Flag code={value} className="h-3.5" fallback={<Globe className="size-4 text-muted-foreground" />} /> : <Globe className="size-4 text-muted-foreground" />}
+        {dial && <span className="tabular font-medium">{dial}</span>}
+      </ComboboxTrigger>
+      <ComboboxContent anchor={anchor}>
+        <ComboboxInput showTrigger={false} placeholder="搜索中英文名、代码或区号" />
+        <ComboboxEmpty>没有匹配的地区</ComboboxEmpty>
+        <ComboboxList>
+          {(group: Group) => (
+            <ComboboxGroup key={group.value} items={group.items}>
+              <ComboboxLabel>{group.value}</ComboboxLabel>
+              <ComboboxCollection>{(code: string) => <RegionItem key={code} code={code} detail={dialCode(code)} />}</ComboboxCollection>
+            </ComboboxGroup>
+          )}
+        </ComboboxList>
+      </ComboboxContent>
+    </Combobox>
+  )
+}
+
+/**
+ * A phone number as messaging apps take it: the region's flag and calling code on a button, the rest of the
+ * number in the field. Typing or pasting a number that starts with + switches the region and moves the code
+ * to the button; picking a region without a number still reports it. `value` is E.164, possibly incomplete.
+ */
+export function PhoneInput({
+  value, onChange, region, onRegionChange, id, invalid,
+}: { value: string; onChange: (e164: string) => void; region: string; onRegionChange: (code: string) => void; id?: string; invalid?: boolean }) {
+  const [text, setText] = useState(() => phoneText(value, region))
+  const anchor = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const apply = (entry: PhoneEntry, shown = entry.text) => {
+    setText(shown)
+    onChange(entry.value)
+    if (entry.region !== region) onRegionChange(entry.region)
+  }
+  return (
+    <InputGroup ref={anchor}>
+      <DialCodeSelect
+        value={region}
+        anchor={anchor}
+        onChange={(next) => {
+          // Digits typed so far stay, read in the new region; a half-typed calling code goes.
+          apply(readPhone(text.trimStart().startsWith('+') ? '' : text, next))
+          input.current?.focus()
+        }}
+      />
+      <InputGroupInput
+        ref={input}
+        id={id}
+        type="tel"
+        autoComplete="off"
+        className="tabular pl-1.5"
+        aria-invalid={invalid || undefined}
+        placeholder={phoneExample(region) || '例如 +44 7700 900123'}
+        value={text}
+        onChange={(e) => {
+          const entry = readPhone(e.target.value, region)
+          // Reformatting moves the caret to the end, so an edit in the middle keeps its text until the field is left.
+          const atEnd = e.target.selectionStart === e.target.value.length
+          apply(entry, atEnd || entry.region !== region ? entry.text : e.target.value)
+        }}
+        onBlur={() => value.startsWith(dialCode(region) || '-') && setText(phoneText(value, region))}
       />
     </InputGroup>
   )

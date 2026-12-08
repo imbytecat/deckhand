@@ -3,7 +3,7 @@ import { Controller, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { FormBody, FormField, FormFooter, FormRow, FormSection } from '@/components/form'
-import { CardSelect, CardToggles, CurrencySelect, DatePicker, MoneyInput, RegionPicker, TagsInput } from '@/components/pickers'
+import { CardSelect, CardToggles, CurrencySelect, DatePicker, MoneyInput, PhoneInput, TagsInput } from '@/components/pickers'
 import { SimAvatar, SimFace } from '@/components/sim-face'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
@@ -15,7 +15,7 @@ import { useDebounced } from '@/hooks/use-debounced'
 import { useCarrierIcons, useUpdate, useWallet } from '@/lib/api'
 import { formatShort, today } from '@/lib/dates'
 import { amountInput, parseAmount } from '@/lib/money'
-import { formatPhone, parsePhone } from '@/lib/phone'
+import { possiblePhone } from '@/lib/phone'
 import { currencyForRegion } from '@/lib/regions'
 import { cn } from '@/lib/utils'
 
@@ -29,7 +29,7 @@ const schema = z
     carrier: z.string().trim().min(1, '请填写运营商').max(120),
     name: z.string().trim().max(120),
     number: z.string(),
-    region: z.string().length(2),
+    region: z.string(),
     currency: z.string(),
     form: z.enum(['physical', 'esim']),
     iccid: z.string().regex(/^(\d{18,22})?$/, '应为 18–22 位数字'),
@@ -54,7 +54,8 @@ const schema = z
   })
   .superRefine((v, ctx) => {
     const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message })
-    if (v.number.trim() && !parsePhone(v.number, v.region)) issue('number', '号码格式不正确，可带上国家代码，如 +44')
+    if (v.number && !possiblePhone(v.number)) issue('number', '号码不完整，或位数不对')
+    else if (!v.region) issue('number', '输入带国家代码的号码，或点旗子选择地区')
     if (v.balance.trim() && parseAmount(v.balance, v.currency) === null) issue('balance', '金额格式不正确')
     if (v.kind === 'none') return
     const grace = whole(v.grace || '0')
@@ -95,7 +96,7 @@ export function SimForm({ sim, onDone }: { sim?: Sim; onDone: (sim?: Sim) => voi
   const form = useForm<Values>({
     resolver: zodResolver(schema),
     defaultValues: {
-      carrier: base.carrier, name: base.name, number: base.number ? formatPhone(base.number) : '', region: base.region,
+      carrier: base.carrier, name: base.name, number: base.number, region: sim?.region ?? '',
       currency: base.currency, form: base.form, iccid: base.iccid, theme: base.theme, icon: base.icon,
       kind: k.kind, fee: k.fee ? amountInput(k.fee, base.currency) : '', every: k.every ? String(k.every) : '', unit: k.unit,
       since: k.since, until: k.until, extend: k.extend ? String(k.extend) : '', grace: k.grace ? String(k.grace) : '',
@@ -105,7 +106,7 @@ export function SimForm({ sim, onDone }: { sim?: Sim; onDone: (sim?: Sim) => voi
   })
   const v = useWatch({ control: form.control }) as Values
   const errors = form.formState.errors
-  const number = parsePhone(v.number, v.region)?.number ?? ''
+  const number = possiblePhone(v.number) ?? ''
   // Porting can briefly put one number on two SIMs, so a repeat is pointed out, not refused.
   const twin = number ? wallet.sims.find((s) => s.id !== base.id && !s.closed && s.number === number) : undefined
   // Validity reported by a later entry replaces the rule's date.
@@ -125,12 +126,6 @@ export function SimForm({ sim, onDone }: { sim?: Sim; onDone: (sim?: Sim) => voi
     const local = currencyForRegion(code)
     if (local && !sim?.logs.length) form.setValue('currency', local)
   }
-  const readNumber = () => {
-    const parsed = parsePhone(form.getValues('number'), form.getValues('region'))
-    if (!parsed) return
-    form.setValue('number', formatPhone(parsed.number))
-    if (parsed.region && parsed.region !== form.getValues('region')) setRegion(parsed.region)
-  }
   const applyPreset = (p: (typeof keepPresets)[number]) => {
     form.setValue('kind', p.keep.kind)
     form.setValue('unit', p.keep.unit)
@@ -148,8 +143,7 @@ export function SimForm({ sim, onDone }: { sim?: Sim; onDone: (sim?: Sim) => voi
     const balance = values.balance.trim() ? parseAmount(values.balance, values.currency) : null
     const next: Sim = {
       ...base,
-      carrier: values.carrier.trim(), name: values.name.trim(), region: values.region,
-      number: values.number.trim() ? parsePhone(values.number, values.region)!.number : '',
+      carrier: values.carrier.trim(), name: values.name.trim(), region: values.region, number: values.number,
       form: values.form, iccid: values.iccid, currency: values.currency, theme: values.theme, icon: values.icon,
       keep: keepFrom(values), cardIds: values.cardIds, services: values.services,
       device: values.device.trim(), note: values.note.trim(), closed: values.closed,
@@ -191,11 +185,17 @@ export function SimForm({ sim, onDone }: { sim?: Sim; onDone: (sim?: Sim) => voi
               <Input id="name" placeholder="选填，例如 PayGo、主力号" {...form.register('name')} />
             </FormField>
           </FormRow>
-          <FormField label="手机号码" htmlFor="number" error={errors.number?.message} hint={twin ? `${simLabel(twin)} 也登记了这个号码` : '带国家代码时会自动识别地区'}>
-            <Input id="number" type="tel" autoComplete="off" placeholder="例如 +44 7700 900123" className="tabular" {...form.register('number', { onBlur: readNumber })} />
-          </FormField>
-          <FormField label="号码地区">
-            <RegionPicker value={v.region} onChange={setRegion} />
+          <FormField
+            label="手机号码"
+            htmlFor="number"
+            error={errors.number?.message}
+            hint={twin ? `${simLabel(twin)} 也登记了这个号码` : '输入 + 和国家代码会自动切换地区；没有号码的，点旗子选地区'}
+          >
+            <Controller
+              control={form.control}
+              name="number"
+              render={({ field }) => <PhoneInput id="number" value={field.value} onChange={field.onChange} region={v.region} onRegionChange={setRegion} invalid={!!errors.number} />}
+            />
           </FormField>
           <FormRow>
             <FormField label="余额币种" error={errors.currency?.message} hint="充值、套餐和月租都按这个币种记">
@@ -218,7 +218,7 @@ export function SimForm({ sim, onDone }: { sim?: Sim; onDone: (sim?: Sim) => voi
 
         <FormSection title="图标与配色" aside={icons.isFetching && <Spinner className="size-3.5 text-muted-foreground" />}>
           <div className="flex flex-wrap gap-2">
-            {[{ icon: '', name: '国旗' }, ...(icons.data ?? []).slice(0, 11)].map((o) => (
+            {[{ icon: '', name: '地区旗帜' }, ...(icons.data ?? []).slice(0, 11)].map((o) => (
               <button
                 key={o.icon || 'flag'}
                 type="button"
@@ -231,12 +231,12 @@ export function SimForm({ sim, onDone }: { sim?: Sim; onDone: (sim?: Sim) => voi
                 }}
                 className={cn('rounded-[28%] ring-offset-2 ring-offset-background transition', v.icon === o.icon ? 'ring-2 ring-primary' : 'hover:scale-105')}
               >
-                <SimAvatar sim={{ icon: o.icon, region: v.region }} className="size-10 text-xl" />
+                <SimAvatar sim={{ icon: o.icon, region: v.region }} className="size-10" />
               </button>
             ))}
           </div>
           <p className="text-xs text-muted-foreground">
-            {icons.isError ? '运营商图标暂时无法获取，先用国旗。' : '图标来自 NekokoLPA 的运营商图标库，按运营商名称自动匹配；没有合适的就用国旗。'}
+            {icons.isError ? '运营商图标暂时无法获取，先用地区旗帜。' : '图标来自 NekokoLPA 的运营商图标库，按运营商名称自动匹配；没有合适的就用地区旗帜。'}
           </p>
           <Controller
             control={form.control}

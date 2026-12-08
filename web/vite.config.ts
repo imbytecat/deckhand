@@ -19,6 +19,7 @@ export default defineConfig({
           groups: [
             { name: 'react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 3 },
             { name: 'ui', test: /node_modules[\\/](@base-ui|@floating-ui|react-day-picker|sonner|lucide-react|react-svg-credit-card-payment-icons)/, priority: 2 },
+            { name: 'phone', test: /node_modules[\\/]libphonenumber-js[\\/]/, priority: 2 },
             { name: 'vendor', test: /node_modules/, priority: 1 },
           ],
         },

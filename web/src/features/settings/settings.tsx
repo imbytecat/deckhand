@@ -4,6 +4,7 @@ import { Download, FileUp, LayoutTemplate, LogOut, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { NetworkBadge } from '@/components/card-face'
 import { useEditor } from '@/components/editor-context'
+import { Flag } from '@/components/flag'
 import { PageHeader, Panel, Section } from '@/components/page'
 import { CurrencySelect } from '@/components/pickers'
 import {
@@ -190,6 +191,7 @@ export function SettingsPage() {
                       {t.alias && <span className="font-normal text-muted-foreground"> · {t.alias}</span>}
                     </p>
                     <p className="truncate text-xs text-muted-foreground">
+                      <Flag code={t.region} className="mr-1" />
                       {regionName(t.region)} · {t.currencies.join(' / ')} · {t.perks.length} 项权益
                     </p>
                   </button>

@@ -1,20 +1,23 @@
 import { useState } from 'react'
+import { Globe } from 'lucide-react'
+import { Flag } from '@/components/flag'
 import { lightThemes, type Sim } from '@/domain/model'
 import { simLabel } from '@/domain/sims'
-import { flag, formatPhone } from '@/lib/phone'
+import { formatPhone } from '@/lib/phone'
+import { regionName } from '@/lib/regions'
 import { cn } from '@/lib/utils'
 
 type Face = Pick<Sim, 'carrier' | 'name' | 'number' | 'region' | 'form' | 'theme' | 'icon'>
 
-/** The operator's icon, or the region's flag when there is none or it cannot be loaded. Size it with `className`. */
+/** The operator's icon, or the region's flag filling the same shape when there is none or it cannot be loaded. Size it with `className`. */
 export function SimAvatar({ sim, className }: { sim: Pick<Sim, 'icon' | 'region'>; className?: string }) {
   const [failed, setFailed] = useState('')
   const base = 'size-8 shrink-0 rounded-[24%] ring-1'
   if (sim.icon && failed !== sim.icon)
     return <img src={`/api/carriers/icons/${sim.icon}`} alt="" loading="lazy" onError={() => setFailed(sim.icon)} className={cn(base, 'bg-white object-cover ring-black/5', className)} />
   return (
-    <span aria-hidden className={cn(base, 'grid place-items-center bg-muted text-lg leading-none ring-border', className)}>
-      {flag(sim.region)}
+    <span aria-hidden className={cn(base, 'grid place-items-center overflow-hidden bg-muted ring-border', className)}>
+      <Flag code={sim.region} className="size-full rounded-none ring-0" fallback={<Globe className="size-1/2 text-muted-foreground" />} />
     </span>
   )
 }
@@ -30,7 +33,7 @@ export function SimFace({ sim, className }: { sim: Face; className?: string }) {
       aria-label={`${simLabel(sim) || '手机卡'}${sim.number ? ' ' + formatPhone(sim.number) : ''}`}
     >
       <div className="absolute top-[6.5cqw] right-[20cqw] left-[7cqw] flex items-center gap-[3cqw]">
-        <SimAvatar sim={sim} className="size-[11cqw] text-[length:6.4cqw] ring-white/20" />
+        <SimAvatar sim={sim} className="size-[11cqw] ring-white/20" />
         <div className="min-w-0">
           <div className="truncate text-[length:4.8cqw] leading-tight font-semibold tracking-tight">{sim.carrier || '运营商'}</div>
           <div className="mt-[0.8cqw] truncate text-[length:3.4cqw] leading-tight opacity-75">{sim.name || (sim.form === 'esim' ? 'eSIM' : '实体 SIM')}</div>
@@ -51,7 +54,7 @@ export function SimFace({ sim, className }: { sim: Face; className?: string }) {
       <div className="card-emboss tabular absolute bottom-[6.4cqw] left-[7cqw] text-[length:4.6cqw] font-medium tracking-[0.06em]">
         {sim.number ? formatPhone(sim.number) : '号码未填写'}
       </div>
-      <div className="absolute right-[6cqw] bottom-[5.4cqw] text-[length:6.4cqw] leading-none">{flag(sim.region)}</div>
+      <Flag code={sim.region} title={regionName(sim.region)} className="absolute right-[6cqw] bottom-[6cqw] h-[4.6cqw] rounded-[0.6cqw] ring-white/25" />
     </div>
   )
 }

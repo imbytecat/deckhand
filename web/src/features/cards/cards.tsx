@@ -3,6 +3,7 @@ import { Link, getRouteApi, useNavigate } from '@tanstack/react-router'
 import { ChevronDown, LayoutTemplate, Plus, Search, WalletCards } from 'lucide-react'
 import { CardFace } from '@/components/card-face'
 import { useEditor } from '@/components/editor-context'
+import { Flag } from '@/components/flag'
 import { EmptyState, PageHeader, ToneBadge } from '@/components/page'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -31,6 +32,7 @@ function CardTile({ card }: { card: Card }) {
             {card.bank} {card.name}
           </p>
           <p className="truncate text-xs text-muted-foreground">
+            <Flag code={card.region} className="mr-1" />
             {regionName(card.region)} · {card.currencies.join(' / ')}
             {perks > 0 && ` · ${perks} 项权益`}
           </p>
@@ -133,6 +135,7 @@ export function CardsPage() {
                 </ToggleGroupItem>
                 {regions.map((r) => (
                   <ToggleGroupItem key={r} value={r} className="rounded-full px-3">
+                    <Flag code={r} />
                     {regionName(r)}
                   </ToggleGroupItem>
                 ))}
