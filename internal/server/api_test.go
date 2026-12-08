@@ -29,9 +29,9 @@ func TestAPIKeysAndExpenses(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	rates := func(_ context.Context, base, date string) (map[string]fx.Quote, error) {
+	rates := fakeRates(func(_ context.Context, base, date string) (map[string]fx.Quote, error) {
 		return map[string]fx.Quote{"USD": {Base: base, Quote: "USD", Date: date, Rate: 0.0066}}, nil
-	}
+	})
 	srv := httptest.NewServer(server{db: db, rates: rates}.handler())
 	defer srv.Close()
 	jar, _ := cookiejar.New(nil)

@@ -1,6 +1,7 @@
 // Package carriers finds mobile carrier icons in the NekokoLPA operator-icons catalog.
-// The icons have no license, so nothing is bundled: catalogs and icons are fetched at
-// runtime and cached in memory.
+// The icons have no license, so nothing is bundled: catalogs are fetched per region while the user
+// searches, kept in memory and, when there is a disk cache, on disk as well. That way search still
+// works for a region once it has been searched, even if the icon site cannot be reached.
 package carriers
 
 import (
@@ -18,6 +19,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"deckhand/internal/cache"
 	"deckhand/internal/wallet"
 )
 
@@ -63,6 +65,7 @@ type Match struct {
 type Directory struct {
 	base   string
 	client *http.Client
+	store  *cache.Store
 
 	mu       sync.Mutex
 	catalogs map[string]catalogEntry
@@ -92,13 +95,17 @@ type gid struct {
 	IconScope     string   `toml:"icon_scope"`
 }
 
-// New returns a directory backed by the operator-icons site at base; an empty base means the public one.
-func New(base string) *Directory {
+// New returns a directory backed by the operator-icons site at base; an empty base means the public
+// one. A nil store keeps catalogs in memory only.
+func New(base string, store *cache.Store) *Directory {
 	if base == "" {
 		base = defaultBase
 	}
-	return &Directory{base: strings.TrimRight(base, "/"), client: &http.Client{Timeout: 8 * time.Second}, catalogs: map[string]catalogEntry{}, icons: map[string][]byte{}, misses: map[string]time.Time{}}
+	return &Directory{base: strings.TrimRight(base, "/"), client: &http.Client{Timeout: 8 * time.Second}, store: store, catalogs: map[string]catalogEntry{}, icons: map[string][]byte{}, misses: map[string]time.Time{}}
 }
+
+// catalogKey names one catalog in the disk cache: a plain key, so no MCC ever becomes a path.
+func catalogKey(mcc string) string { return "carriers/catalog/" + mcc }
 
 func (d *Directory) get(ctx context.Context, path string, limit int64) (body []byte, status int, err error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", d.base+path, nil)
@@ -120,8 +127,9 @@ func (d *Directory) get(ctx context.Context, path string, limit int64) (body []b
 	return body, 200, err
 }
 
-// catalog returns the operators of one MCC; 404s count as an empty catalog. When upstream
-// fails, a stale copy is served if there is one, and the failure is not cached.
+// catalog returns the operators of one MCC; 404s count as an empty catalog. Memory comes first,
+// then a fresh copy on disk, then upstream. When upstream fails, an older copy is used, so search
+// keeps working without the icon site, and the failure is not cached.
 func (d *Directory) catalog(ctx context.Context, mcc string) ([]operator, error) {
 	d.mu.Lock()
 	cached, have := d.catalogs[mcc]
@@ -129,17 +137,49 @@ func (d *Directory) catalog(ctx context.Context, mcc string) ([]operator, error)
 	if have && time.Since(cached.fetched) < catalogTTL {
 		return cached.operators, nil
 	}
+	if operators, written, ok := d.stored(mcc); ok && time.Since(written) < catalogTTL {
+		d.keepCatalog(mcc, operators)
+		return operators, nil
+	}
 	operators, err := d.fetchCatalog(ctx, mcc)
 	if err != nil {
 		if have {
 			return cached.operators, nil
 		}
+		if operators, ok := d.storedAnyAge(mcc); ok {
+			d.keepCatalog(mcc, operators)
+			return operators, nil
+		}
 		return nil, err
 	}
+	d.keepCatalog(mcc, operators)
+	return operators, nil
+}
+
+// keepCatalog remembers a catalog in memory.
+func (d *Directory) keepCatalog(mcc string, operators []operator) {
 	d.mu.Lock()
 	d.catalogs[mcc] = catalogEntry{operators, time.Now()}
 	d.mu.Unlock()
-	return operators, nil
+}
+
+// stored reads a catalog from the disk cache, without caring how old it is.
+func (d *Directory) storedAnyAge(mcc string) ([]operator, bool) {
+	operators, _, ok := d.stored(mcc)
+	return operators, ok
+}
+
+// stored reads a catalog from the disk cache and reports when it was written.
+func (d *Directory) stored(mcc string) ([]operator, time.Time, bool) {
+	if d.store == nil {
+		return nil, time.Time{}, false
+	}
+	body, written, ok := d.store.Get(catalogKey(mcc))
+	if !ok {
+		return nil, time.Time{}, false
+	}
+	operators, err := parseCatalog(body)
+	return operators, written, err == nil
 }
 
 func (d *Directory) fetchCatalog(ctx context.Context, mcc string) ([]operator, error) {
@@ -150,15 +190,37 @@ func (d *Directory) fetchCatalog(ctx context.Context, mcc string) ([]operator, e
 	switch status {
 	case 200:
 	case 404:
+		// A region upstream has no catalog for; remembered as empty so search does not ask again.
+		d.remember(mcc, nil)
 		return nil, nil
 	default:
 		return nil, fmt.Errorf("catalog %s: status %d", mcc, status)
 	}
+	operators, err := parseCatalog(body)
+	if err != nil {
+		return nil, fmt.Errorf("catalog %s: %w", mcc, err)
+	}
+	d.remember(mcc, body)
+	return operators, nil
+}
+
+// remember keeps a catalog on disk when there is a cache; a failing disk never fails a search.
+func (d *Directory) remember(mcc string, body []byte) {
+	if d.store != nil {
+		_ = d.store.Put(catalogKey(mcc), body)
+	}
+}
+
+// parseCatalog reads one catalog file; an empty body is a region with no operators.
+func parseCatalog(body []byte) ([]operator, error) {
+	if !bytes.ContainsFunc(body, func(r rune) bool { return !unicode.IsSpace(r) }) {
+		return nil, nil
+	}
 	var file struct {
 		Operators []operator `toml:"operators"`
 	}
-	if err = toml.Unmarshal(body, &file); err != nil {
-		return nil, fmt.Errorf("catalog %s: %w", mcc, err)
+	if err := toml.Unmarshal(body, &file); err != nil {
+		return nil, err
 	}
 	return file.Operators, nil
 }

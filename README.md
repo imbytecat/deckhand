@@ -4,8 +4,8 @@
 
 ## 功能
 
-- **信用卡**：按真实比例渲染卡面，提供 11 种主题，也可以上传自己的卡面图片。支持 Visa、Mastercard、银联、American Express、JCB、Discover 和 Diners Club 的标识。常用地区带旗帜一键选择，其他地区按中英文名或代码搜索；地区会自动带出结算币种，外币账户用 chip 添加。
-- **手机卡**：实体卡和 eSIM 都能记。号码框前面是地区旗帜和国家代码：输入 + 开头的号码会自动切换地区，也可以点旗子按中英文名、代码或区号搜索，地区会带出余额币种。运营商图标按名称自动匹配，没有合适的就用地区旗帜。
+- **信用卡**：按真实比例渲染卡面，提供 11 种主题，也可以上传自己的图片，或从内置的卡面挑选器中搜索并选择一张真实卡面。支持 Visa、Mastercard、银联、American Express、JCB、Discover 和 Diners Club 的标识。常用地区带旗帜一键选择，其他地区按中英文名或代码搜索；地区会自动带出结算币种，外币账户用 chip 添加。
+- **手机卡**：实体卡和 eSIM 都能记。号码框前面是地区旗帜和国家代码：输入 + 开头的号码会自动切换地区，也可以点旗子按中英文名、代码或区号搜索，地区会带出余额币种。运营商图标按名称搜索，选中的图标会存一份副本，之后不再依赖图标库；没有合适的就用地区旗帜。
   - **保号规则**有四种通用写法，都可以设宽限期：无需保号；按周期扣费（每月或每 N 天，从余额或信用卡扣）；定期使用（多久内要有一次使用、充值或买套餐，可以选哪些算数，例如只认买套餐）；有效期制（充值延长有效期，可按固定天数自动推算）。常见写法一键套用，字段都能再改。
   - 记下充值、套餐、使用和余额后，会推算当前余额、下次扣费和保号截止日：从余额扣费时，余额不够的那一期就是截止日，补充值后从当天重新起算。截止前两周开始在总览提醒，过了截止日在宽限期内继续提醒；漫游套餐快到期也会提醒。
   - 用信用卡付的充值和套餐会同时记成那张卡的消费，两边保持一致。号码可以关联收验证码的信用卡和其他账户，卡片页也能看到哪些号码在给它收验证码，换号或停用前心里有数。
@@ -34,12 +34,16 @@
 
 后端是 Go 单二进制，内嵌前端，用 SQLite（modernc，无 CGO）存储，bcrypt 存密码，用 HttpOnly Cookie 维持会话。币种代码和小数位由 `web/src/data/currencies.json` 定义（现行 ISO 4217），前后端共用这一份表，金额换算的取整规则在两端完全一致。
 
-手机号的解析和格式化用 [libphonenumber-js](https://github.com/catamphetamine/libphonenumber-js)。地区旗帜是 [country-flag-icons](https://github.com/catamphetamine/country-flag-icons)（MIT）的 SVG，每面旗帜单独打包成一个静态文件，用到时才加载。运营商图标来自 [NekokoLPA/operator-icons](https://github.com/NekokoLPA/operator-icons)（[NekokoLPA](https://github.com/iebb/NekokoLPA2) 用的同一套图标）：服务器在需要时从 operator-icons.pages.dev 拉取运营商目录和图标并缓存，浏览器只访问本站。该仓库没有声明许可证，所以图标不随本项目分发。
+手机号的解析和格式化用 [libphonenumber-js](https://github.com/catamphetamine/libphonenumber-js)。地区旗帜是 [country-flag-icons](https://github.com/catamphetamine/country-flag-icons)（MIT）的 SVG，每面旗帜单独打包成一个静态文件，用到时才加载。
+
+运营商图标来自 [NekokoLPA/operator-icons](https://github.com/NekokoLPA/operator-icons)（[NekokoLPA](https://github.com/iebb/NekokoLPA2) 用的同一套图标）：搜索某个地区的运营商时，服务器从 operator-icons.pages.dev 拉取该地区的目录，并把目录和选中的图标都存成本地副本，所以搜索过的地区、选过的图标在图标库连不上时照常可用。卡面挑选器搜索 [CardArt](https://cardart.cc/)，同样由服务器中转：选中的设计只下载一次，服务端裁剪压缩后存成本地文件。浏览器只访问本站。这两处内容都没有声明许可证，所以不随本项目分发。
+
+卡面图片存在 `DECKHAND_DB` 同级的 `images/` 目录里，卡包里只保存路径；运营商目录和图标副本存在同级的 `cache/` 目录。压缩用 [imaging](https://github.com/disintegration/imaging) 和 [webp](https://github.com/gen2brain/webp)（libwebp 的 WASM 构建，无需 CGO）：按卡片比例居中裁剪、缩放到 1024 宽、编码成 WebP。
 
 ## 代码结构
 
 - `cmd/deckhand`：命令行入口，启动服务以及服务器上的管理命令。
-- `internal/wallet`：卡包的数据结构和完整校验；`internal/store`：SQLite 连接和迁移；`internal/server`：HTTP 接口、会话和权限；`internal/fx`、`internal/mail`、`internal/carriers`：汇率、邮件和运营商图标。
+- `internal/wallet`：卡包的数据结构和完整校验；`internal/store`：SQLite 连接和迁移；`internal/server`：HTTP 接口、会话和权限；`internal/fx`、`internal/mail`、`internal/carriers`、`internal/cardart`、`internal/media`、`internal/cache`：汇率、邮件、运营商图标、卡面库、卡面文件和本地副本。
 - `web/src/app`：路由、页面外壳和编辑弹窗；`components`：通用组件；`domain`：不依赖界面的业务逻辑（账期、权益进度、保号推算、分账等）及其测试；`features/<模块>`：各模块的页面和表单；`hooks`、`lib`：通用的 Hook 和工具。
 
 ## 本地开发
@@ -93,7 +97,7 @@ mise run start
 
 生产二进制内置前端，同一端口同时提供页面和 `/api`。部署时持久化并备份 SQLite 文件，并放在 HTTPS 反向代理之后。注册和登录按直连地址限流，每分钟 30 次；找回密码等敏感操作另有限流，同一邮箱每分钟最多收到一封重置邮件。
 
-- 服务器需要访问外网：参考汇率来自 Frankfurter，运营商图标来自 operator-icons.pages.dev。访问不了时，外币消费改为手填入账金额，手机卡改用地区旗帜。
+- 服务器需要访问外网：参考汇率来自 Frankfurter，运营商图标来自 operator-icons.pages.dev，卡面来自 cardart.cc。汇率按币种存在数据库里，取不到新汇率时用存下的；运营商目录和图标取了就存本地；卡面只在挑选时下载，选中后就是本地文件。所以这三处连不上时，已经用过的数据照常可用，只是搜不到新的。
 - `GET /healthz` 检查服务和数据库，正常时返回 200，可用于容器或进程管理器的健康检查。
 - 收到 SIGINT/SIGTERM 时会先处理完进行中的请求再退出。
 - 所有响应带有安全响应头：严格的 Content-Security-Policy（不允许外部脚本和 eval）、禁止被嵌入框架、`nosniff` 和同源 Referrer；设置 `DECKHAND_SECURE_COOKIE=1` 时还会发送 HSTS。
@@ -102,7 +106,7 @@ mise run start
 | 环境变量 | 默认值 | 用途 |
 | --- | --- | --- |
 | DECKHAND_ADDR | 127.0.0.1:8080 | 监听地址 |
-| DECKHAND_DB | data/deckhand.db | SQLite 文件路径 |
+| DECKHAND_DB | data/deckhand.db | SQLite 文件路径；卡面图片和图标副本存在同一目录下的 `images/` 和 `cache/` |
 | DECKHAND_SECURE_COOKIE | 未设置 | 在 HTTPS 反向代理之后设为 1：Cookie 只走 HTTPS，并发送 HSTS |
 
 部署后先打开站点创建管理员账户（在此之前，任何能访问站点的人都可以抢先创建，所以请尽快完成）。然后从头像菜单进入管理后台，按「概览」里的上线检查逐项设置：在「站点」填写站点地址（邮件里的链接指向这里，不取自请求头），在「邮件」选择发信方式：

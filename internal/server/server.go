@@ -6,9 +6,12 @@ import (
 	"database/sql"
 	"net/http"
 
+	"deckhand/internal/cache"
+	"deckhand/internal/cardart"
 	"deckhand/internal/carriers"
 	"deckhand/internal/fx"
 	"deckhand/internal/mail"
+	"deckhand/internal/media"
 	"deckhand/web"
 )
 
@@ -19,19 +22,28 @@ type Config struct {
 	Secure bool
 	// Version is the build version shown on the admin system endpoint.
 	Version string
+	// Cache keeps catalogs fetched from the icon site between runs; nil keeps them in memory only.
+	Cache *cache.Store
+	// Faces stores the pictures of cards, as files next to the database.
+	Faces *media.Store
 }
 
 // New returns the HTTP handler serving the API and the web client.
 func New(cfg Config) http.Handler {
-	return server{db: cfg.DB, secure: cfg.Secure, version: cfg.Version}.handler()
+	return server{db: cfg.DB, secure: cfg.Secure, version: cfg.Version, cache: cfg.Cache, faces: cfg.Faces}.handler()
 }
 
 type server struct {
 	db      *sql.DB
 	secure  bool
 	version string
-	// rates fetches reference FX quotes; tests replace it with a fixed table.
-	rates func(ctx context.Context, base, date string) (map[string]fx.Quote, error)
+	cache   *cache.Store
+	// faces stores card pictures on disk; the wallet keeps only their paths.
+	faces *media.Store
+	// rates answers reference-rate requests from the database; tests replace it with a fixed table.
+	rates rateBook
+	// art searches the CardArt gallery; tests replace it with a fake.
+	art artSource
 	// carriers finds carrier icons; tests replace it with a fake.
 	carriers carrierDirectory
 	// deliver replaces the mail providers in tests.
@@ -40,10 +52,16 @@ type server struct {
 
 func (s server) handler() http.Handler {
 	if s.rates == nil {
-		s.rates = fx.Fetch
+		s.rates = fx.New(s.db)
 	}
 	if s.carriers == nil {
-		s.carriers = carriers.New("")
+		s.carriers = carriers.New("", s.cache)
+	}
+	if s.art == nil {
+		s.art = cardart.New("")
+	}
+	if s.faces == nil {
+		s.faces = media.Open("")
 	}
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/fx", func(w http.ResponseWriter, r *http.Request) {
@@ -51,12 +69,20 @@ func (s server) handler() http.Handler {
 			s.fx(w, r)
 		}
 	})
+	sensitive := limit(30, "尝试次数过多，请稍后再试")
 	api.HandleFunc("GET /api/carriers", s.carrierSearch)
 	api.HandleFunc("GET /api/carriers/icons/{scope}/{name}", s.carrierIcon)
+	api.Handle("PUT /api/carriers/icons/{scope}/{name}", sensitive(http.HandlerFunc(s.carrierSave)))
+	art := limit(60, "请求过于频繁，请稍后再试")
+	api.Handle("GET /api/art", art(http.HandlerFunc(s.artSearch)))
+	api.Handle("GET /api/art/{id}/{version}/preview", art(http.HandlerFunc(s.artPreview)))
+	api.Handle("GET /api/art/{id}/{version}/card.png", art(http.HandlerFunc(s.artCopy)))
+	api.Handle("POST /api/art/{id}/{version}", art(http.HandlerFunc(s.artPick)))
+	api.Handle("POST /api/images", art(http.HandlerFunc(s.faceUpload)))
+	api.HandleFunc("GET /api/images/{name}", s.face)
 	auth := limit(30, "登录或注册请求过于频繁，请稍后再试")(http.HandlerFunc(s.auth))
 	api.Handle("POST /api/register", auth)
 	api.Handle("POST /api/login", auth)
-	sensitive := limit(30, "尝试次数过多，请稍后再试")
 	api.Handle("POST /api/me/password", sensitive(http.HandlerFunc(s.changePassword)))
 	api.Handle("POST /api/me/delete", sensitive(http.HandlerFunc(s.deleteAccount)))
 	api.HandleFunc("GET /api/config", s.publicConfig)

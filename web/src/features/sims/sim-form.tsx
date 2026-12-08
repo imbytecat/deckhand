@@ -12,7 +12,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { blankKeep, blankLog, blankSim, themes, upsert, type Keep, type Sim } from '@/domain/model'
 import { carriers, keepPresets, newestFirst, simLabel } from '@/domain/sims'
 import { useDebounced } from '@/hooks/use-debounced'
-import { useCarrierIcons, useUpdate, useWallet } from '@/lib/api'
+import { useCarrierIcons, useKeepCarrierIcon, useUpdate, useWallet } from '@/lib/api'
 import { formatShort, today } from '@/lib/dates'
 import { amountInput, parseAmount } from '@/lib/money'
 import { possiblePhone } from '@/lib/phone'
@@ -114,6 +114,7 @@ export function SimForm({ sim, onDone }: { sim?: Sim; onDone: (sim?: Sim) => voi
 
   // Suggest the operator's icon as the carrier name is typed, until one is picked by hand.
   const [picked, setPicked] = useState(!!sim)
+  const keepIcon = useKeepCarrierIcon()
   const query = useDebounced(v.carrier.trim(), 450)
   const icons = useCarrierIcons(v.region, query, query.length > 1 || picked)
   const best = query && !icons.isPlaceholderData ? (icons.data?.[0]?.icon ?? '') : null
@@ -228,6 +229,8 @@ export function SimForm({ sim, onDone }: { sim?: Sim; onDone: (sim?: Sim) => voi
                 onClick={() => {
                   setPicked(true)
                   form.setValue('icon', o.icon)
+                  // The icon is saved as a copy now, so the number keeps it even without the icon site.
+                  if (o.icon) keepIcon.mutate(o.icon)
                 }}
                 className={cn('rounded-[28%] ring-offset-2 ring-offset-background transition', v.icon === o.icon ? 'ring-2 ring-primary' : 'hover:scale-105')}
               >
@@ -236,7 +239,7 @@ export function SimForm({ sim, onDone }: { sim?: Sim; onDone: (sim?: Sim) => voi
             ))}
           </div>
           <p className="text-xs text-muted-foreground">
-            {icons.isError ? '运营商图标暂时无法获取，先用地区旗帜。' : '图标来自 NekokoLPA 的运营商图标库，按运营商名称自动匹配；没有合适的就用地区旗帜。'}
+            {icons.isError ? '运营商图标暂时无法获取，先用地区旗帜。' : '选中图标后会保存一份副本，之后不再依赖图标库；没有合适的就用地区旗帜。'}
           </p>
           <Controller
             control={form.control}

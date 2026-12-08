@@ -77,6 +77,7 @@ func (s server) save(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.pruneLinks(a.ID, input.Data)
+	s.discardUnusedFaces(a.ID, input.Data)
 	tag = revision(a.ID, version)
 	w.Header().Set("ETag", tag)
 	reply(w, 200, map[string]any{"version": version, "revision": tag})

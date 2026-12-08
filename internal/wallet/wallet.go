@@ -1,9 +1,6 @@
 package wallet
 
 import (
-	"bytes"
-	"encoding/base64"
-	"image/jpeg"
 	"net/url"
 	"regexp"
 	"slices"
@@ -162,22 +159,14 @@ func currenciesOK(codes []string) bool {
 	return true
 }
 
-// imageOK accepts the client's re-encoded JPEG thumbnails only.
+// imageOK accepts the path a saved face is served at, or nothing. The picture itself lives on disk;
+// the wallet only ever carries its address.
 func imageOK(image string) bool {
-	if image == "" {
-		return true
-	}
-	const prefix = "data:image/jpeg;base64,"
-	if len(image) > 65536 || !strings.HasPrefix(image, prefix) {
-		return false
-	}
-	raw, err := base64.StdEncoding.DecodeString(image[len(prefix):])
-	if err != nil {
-		return false
-	}
-	meta, err := jpeg.DecodeConfig(bytes.NewReader(raw))
-	return err == nil && meta.Width > 0 && meta.Width <= 960 && meta.Height > 0 && meta.Height <= 960
+	return image == "" || facePath.MatchString(image)
 }
+
+// facePath is `/api/images/<24 hex>.webp`, the address media.URLPath hands out.
+var facePath = regexp.MustCompile(`^/api/images/[0-9a-f]{24}\.webp$`)
 
 func (c Card) valid() bool {
 	if !keyPattern.MatchString(c.ID) || !label(c.Bank, 180) || !label(c.Name, 240) || !slices.Contains(networks, c.Network) || !regionOK(c.Region) || !currenciesOK(c.Currencies) {

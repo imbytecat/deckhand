@@ -232,7 +232,7 @@ func (s server) buildExpense(r *http.Request, card wallet.Card, in expenseInput,
 		}
 		e.Settled, e.Rate, e.Source = settled, rate, "manual"
 	default:
-		quotes, err := s.rates(r.Context(), from, date)
+		quotes, err := s.rates.For(r.Context(), from, date)
 		quote, found := quotes[to]
 		if err != nil || !found {
 			return wallet.Expense{}, statusError{422, "暂无 " + from + "/" + to + " 参考汇率，请提供实际入账金额 settled"}

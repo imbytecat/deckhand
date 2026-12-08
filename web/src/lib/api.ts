@@ -182,7 +182,10 @@ export function useInHome(totals: Map<string, number>, home: string) {
 }
 
 type Quote = { base: string; quote: string; date: string; rate: number }
-/** Reference rates from the server's Frankfurter proxy. Past dates never change. */
+/**
+ * Reference rates, stored by the server so they keep working when the rate service is down. Past
+ * dates never change; today's quote is refreshed by the server, so a session can keep it.
+ */
 export function useRates(base: string, date: string, enabled = true) {
   return useQuery({
     queryKey: ['fx', base, date],
@@ -193,7 +196,57 @@ export function useRates(base: string, date: string, enabled = true) {
   })
 }
 
+export type ArtHit = { id: string; version: string; title: string; issuer: string }
+/** Card art in the CardArt gallery, matching what was typed. An empty list is a normal answer. */
+export function useArtSearch(query: string, enabled = true) {
+  return useQuery({
+    queryKey: ['art', query.trim().toLowerCase()],
+    queryFn: () => request<ArtHit[]>('art?' + new URLSearchParams({ q: query.trim() })),
+    enabled: enabled && query.trim().length > 1,
+    staleTime: 10 * 60 * 1000,
+    retry: false,
+    placeholderData: keepPreviousData,
+  })
+}
+
+/** Where the picker shows a preview, and where the saved copy of a picked art is served. */
+export const artPreviewURL = (hit: Pick<ArtHit, 'id' | 'version'>) => `/api/art/${hit.id}/${hit.version}/preview`
+
+/**
+ * Chooses a gallery design for a card: the server downloads it once, crops and scales it, and saves
+ * it as the card's own picture. The answer is the address the card keeps.
+ */
+export function usePickArt() {
+  return useMutation({
+    mutationFn: (hit: Pick<ArtHit, 'id' | 'version'>) => request<{ image: string }>(`art/${hit.id}/${hit.version}`, { method: 'POST' }),
+  })
+}
+
+/** Uploads a picture of the user's own; the server crops and scales it and answers with its address. */
+export function useUploadFace() {
+  return useMutation({
+    mutationFn: async (picture: Blob) => {
+      const res = await fetch('/api/images', { method: 'POST', credentials: 'same-origin', body: picture }).catch(() => {
+        throw new APIError(0, '无法连接服务器，请检查网络')
+      })
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}))
+        throw new APIError(res.status, body.error || '图片保存失败，请稍后重试')
+      }
+      return (await res.json()) as { image: string }
+    },
+  })
+}
+
 export type CarrierIcon = { icon: string; name: string }
+
+/** Saves the operator icon the user picked as a local copy, so the number keeps it. */
+export function useKeepCarrierIcon() {
+  return useMutation({
+    mutationFn: (icon: string) => request<unknown>('carriers/icons/' + icon, { method: 'PUT' }).catch(() => null),
+  })
+}
+
 /** Operator icons for a region from the server's catalog proxy, best match for `name` first. */
 export function useCarrierIcons(region: string, name: string, enabled = true) {
   return useQuery({

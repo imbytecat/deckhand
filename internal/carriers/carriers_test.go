@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"deckhand/internal/cache"
 )
 
 // Trimmed copies of catalogs from operator-icons.
@@ -156,7 +158,7 @@ func (u *upstream) total() int {
 }
 
 func TestSearchFindsGidIcon(t *testing.T) {
-	d := New(newUpstream(t).URL)
+	d := New(newUpstream(t).URL, nil)
 	got, err := d.Search(context.Background(), "GB", "giffgaff")
 	if err != nil || len(got) != 1 || got[0] != (Match{"234/giffgaff", "giffgaff"}) {
 		t.Fatalf("giffgaff: %v %v", got, err)
@@ -174,7 +176,7 @@ func TestSearchFindsGidIcon(t *testing.T) {
 }
 
 func TestSearchInheritedIcon(t *testing.T) {
-	d := New(newUpstream(t).URL)
+	d := New(newUpstream(t).URL, nil)
 	got, err := d.Search(context.Background(), "HK", "Club SIM")
 	if err != nil || len(got) != 1 || got[0] != (Match{"454/csl", "Club Sim"}) {
 		t.Fatalf("Club SIM: %v %v", got, err)
@@ -186,7 +188,7 @@ func TestSearchInheritedIcon(t *testing.T) {
 }
 
 func TestSearchMergesMCCsAndLists(t *testing.T) {
-	d := New(newUpstream(t).URL)
+	d := New(newUpstream(t).URL, nil)
 	got, err := d.Search(context.Background(), "US", "")
 	var icons []string
 	for _, m := range got {
@@ -204,7 +206,7 @@ func TestSearchMergesMCCsAndLists(t *testing.T) {
 }
 
 func TestSearchEmptyResults(t *testing.T) {
-	d := New(newUpstream(t).URL)
+	d := New(newUpstream(t).URL, nil)
 	for _, c := range [][2]string{{"ZZ", ""}, {"ZZ", "x"}, {"CA", ""}, {"GB", "nobody-at-all"}, {"GB", "!!"}} {
 		got, err := d.Search(context.Background(), c[0], c[1])
 		if err != nil || got == nil || len(got) != 0 {
@@ -215,7 +217,7 @@ func TestSearchEmptyResults(t *testing.T) {
 
 func TestCatalogCaching(t *testing.T) {
 	u := newUpstream(t)
-	d := New(u.URL)
+	d := New(u.URL, nil)
 	if _, err := d.Search(context.Background(), "US", "union"); err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +251,7 @@ func TestCatalogCaching(t *testing.T) {
 
 func TestIcon(t *testing.T) {
 	u := newUpstream(t)
-	d := New(u.URL)
+	d := New(u.URL, nil)
 	ctx := context.Background()
 	png, err := d.Icon(ctx, "234/giffgaff")
 	if err != nil || string(png) != string(pngBytes) {
@@ -281,7 +283,7 @@ func TestIcon(t *testing.T) {
 }
 
 func TestIconCacheEvictsOldest(t *testing.T) {
-	d := New(newUpstream(t).URL)
+	d := New(newUpstream(t).URL, nil)
 	for i := range maxIcons + 1 {
 		if _, err := d.Icon(context.Background(), fmt.Sprintf("worldwide/many-%d", i)); err != nil {
 			t.Fatal(err)
@@ -295,7 +297,7 @@ func TestIconCacheEvictsOldest(t *testing.T) {
 }
 
 func TestIconCacheIsBoundedInBytes(t *testing.T) {
-	d := New(newUpstream(t).URL)
+	d := New(newUpstream(t).URL, nil)
 	for i := range 100 {
 		if _, err := d.Icon(context.Background(), fmt.Sprintf("worldwide/big-%d", i)); err != nil {
 			t.Fatal(err)
@@ -304,5 +306,24 @@ func TestIconCacheIsBoundedInBytes(t *testing.T) {
 	_, newest := d.icons["worldwide/big-99"]
 	if d.size > maxCacheBytes || len(d.icons) >= 100 || len(d.icons) != len(d.order) || !newest {
 		t.Fatalf("cache holds %d icons in %d bytes", len(d.icons), d.size)
+	}
+}
+
+func TestCatalogsSurviveWithoutTheSite(t *testing.T) {
+	u := newUpstream(t)
+	store := cache.Open(t.TempDir(), 1<<20)
+	ctx := context.Background()
+	if _, err := New(u.URL, store).Search(ctx, "GB", "giffgaff"); err != nil {
+		t.Fatal(err)
+	}
+	// A later run, with the icon site unreachable and the stored catalog too old to trust, still
+	// answers from the copy: searching a region a number already lives in never stops working.
+	u.down.Store(true)
+	got, err := New(u.URL, store).Search(ctx, "GB", "giffgaff")
+	if err != nil || len(got) != 1 || got[0].Icon != "234/giffgaff" {
+		t.Fatalf("stored catalog: %v %v", got, err)
+	}
+	if got, err = New(u.URL, store).Search(ctx, "US", "spire"); err == nil {
+		t.Fatalf("a region never searched should fail while upstream is down: %v", got)
 	}
 }

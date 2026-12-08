@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { Controller, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { ImagePlus, X } from 'lucide-react'
+import { ImagePlus, Images, X } from 'lucide-react'
 import { z } from 'zod'
 import { CardFace, NetworkBadge } from '@/components/card-face'
 import { FormBody, FormField, FormFooter, FormRow, FormSection } from '@/components/form'
@@ -14,8 +14,9 @@ import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { blankCard, networkName, networks, removeCard, themes, upsert, type Card, type Template, type Wallet } from '@/domain/model'
 import { cardFromTemplate, perksFromTemplate } from '@/domain/templates'
-import { useUpdate, useWallet } from '@/lib/api'
-import { toThumbnail } from '@/lib/image'
+import { useUpdate, useUploadFace, useWallet } from '@/lib/api'
+import { readPicture } from '@/lib/image'
+import { ArtPicker } from './art-picker'
 import { amountInput, parseAmount } from '@/lib/money'
 import { currencyForRegion } from '@/lib/regions'
 import { cn } from '@/lib/utils'
@@ -74,6 +75,8 @@ export function CardForm({ card, template, onDone }: { card?: Card; template?: T
   const v = useWatch({ control: form.control }) as Values
   const errors = form.formState.errors
   const [imageError, setImageError] = useState('')
+  const [picking, setPicking] = useState(false)
+  const uploadFace = useUploadFace()
   const fileRef = useRef<HTMLInputElement>(null)
 
   const submit = form.handleSubmit(async (values) => {
@@ -226,7 +229,23 @@ export function CardForm({ card, template, onDone }: { card?: Card; template?: T
               </div>
             )}
           />
-          <div className="flex items-center gap-2">
+          {picking && (
+            <ArtPicker
+              seed={`${v.bank} ${v.name}`.trim()}
+              onPick={(image) => {
+                form.setValue('image', image)
+                setImageError('')
+              }}
+              onClose={() => setPicking(false)}
+            />
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {!picking && (
+              <Button type="button" variant="outline" size="sm" onClick={() => setPicking(true)}>
+                <Images />
+                {v.image ? '从卡面库换一张' : '从卡面库选'}
+              </Button>
+            )}
             <Button type="button" variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
               <ImagePlus />
               {v.image ? '更换卡面图片' : '使用自己的卡面图片'}
@@ -248,14 +267,19 @@ export function CardForm({ card, template, onDone }: { card?: Card; template?: T
                 if (!file) return
                 setImageError('')
                 try {
-                  form.setValue('image', await toThumbnail(file))
+                  const { image } = await uploadFace.mutateAsync(await readPicture(file))
+                  form.setValue('image', image)
                 } catch (err) {
                   setImageError((err as Error).message)
                 }
               }}
             />
           </div>
-          {imageError ? <p className="text-xs text-destructive">{imageError}</p> : <p className="text-xs text-muted-foreground">图片只保存在你的账户里。请勿上传带完整卡号的实体卡照片。</p>}
+          {imageError ? (
+            <p className="text-xs text-destructive">{imageError}</p>
+          ) : (
+            <p className="text-xs text-muted-foreground">图片保存在你的服务器上，只会用于这张卡。请勿上传带完整卡号的实体卡照片。</p>
+          )}
         </FormSection>
 
         <FormSection title="账期">
