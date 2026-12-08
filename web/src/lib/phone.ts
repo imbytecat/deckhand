@@ -6,7 +6,9 @@ import { parsePhoneNumberFromString, type CountryCode } from 'libphonenumber-js'
  */
 export function parsePhone(text: string, region?: string): { number: string; region?: string } | null {
   const p = parsePhoneNumberFromString(text, region as CountryCode | undefined)
-  return p?.isPossible() ? { number: p.number, region: p.country } : null
+  if (!p?.isPossible()) return null
+  // A number outside the assigned ranges has no country; the calling code's main country is the best guess.
+  return { number: p.number, region: p.country ?? p.getPossibleCountries()[0] }
 }
 
 /** `+44 7700 900123`; falls back to the stored E.164 text. */
