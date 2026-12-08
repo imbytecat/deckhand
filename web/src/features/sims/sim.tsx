@@ -10,7 +10,7 @@ import { SimFace } from '@/components/sim-face'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import type { Sim, SimLog, SimLogKind } from '@/domain/model'
-import { activePlans, dataText, keepAdvice, keepState, keepStatus, keepText, logKindName, suggestedKind, type KeepState } from '@/domain/sims'
+import { activePlans, dataText, keepAdvice, keepState, keepStatus, keepText, logKindName, newestFirst, suggestedKind, type KeepState } from '@/domain/sims'
 import { useUpdate, useWallet } from '@/lib/api'
 import { daysUntil, formatDate, formatFullDate, formatShort, today } from '@/lib/dates'
 import { money } from '@/lib/money'
@@ -163,7 +163,7 @@ export function SimPage() {
   const plans = activePlans(sim)
   const cards = wallet.cards.filter((c) => sim.cardIds.includes(c.id))
   const payer = sim.keep.cardId ? wallet.cards.find((c) => c.id === sim.keep.cardId) : undefined
-  const logs = [...sim.logs].sort((a, b) => b.date.localeCompare(a.date))
+  const logs = newestFirst(sim.logs)
   const setClosed = (closed: string) =>
     void update((w) => ({ ...w, sims: w.sims.map((s) => (s.id === sim.id ? { ...s, closed } : s)) }), closed ? '已标记停用，不再提醒保号' : '已恢复使用')
 

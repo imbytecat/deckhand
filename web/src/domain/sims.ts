@@ -30,6 +30,9 @@ export const carriers = [
 
 export const simLabel = (sim: Pick<Sim, 'carrier' | 'name'>) => [sim.carrier, sim.name].filter(Boolean).join(' ')
 
+/** Entries newest first; of those on one day, the one recorded last comes first. */
+export const newestFirst = (logs: SimLog[]) => logs.toReversed().sort((a, b) => b.date.localeCompare(a.date))
+
 /** `5 GB`, `500 MB`; '' when the plan has no data. */
 export const dataText = (mb: number) => (!mb ? '' : mb >= 1024 ? `${+(mb / 1024).toFixed(1)} GB` : `${mb} MB`)
 
@@ -162,14 +165,7 @@ export function ledger(sim: Sim, on: ISODate = today()): Balance {
  * or a reading), else the rule's starting date. A newer report replaces an older one even when it is earlier.
  */
 function validity(sim: Sim, on: ISODate) {
-  let current = sim.keep.until
-  let latest = ''
-  for (const l of sim.logs)
-    if (l.until && l.date <= on && l.date >= latest) {
-      current = l.until
-      latest = l.date
-    }
-  return current
+  return newestFirst(sim.logs).find((l) => l.until && l.date <= on)?.until ?? sim.keep.until
 }
 
 /** The validity a top-up on `date` gives when the rule adds a fixed number of days; '' when it has to be typed. */

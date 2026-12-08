@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { agenda } from './agenda'
 import { log, sim, wallet } from './fixtures'
-import { activePlans, byUrgency, keepAdvice, keepState, keepText, ledger, nextValidity, simPayment, yearCost } from './sims'
+import { activePlans, byUrgency, keepAdvice, keepState, keepText, ledger, newestFirst, nextValidity, simPayment, yearCost } from './sims'
 
 // The four rules the presets cover, modelled on real numbers.
 const ultra = sim({ kind: 'cycle', fee: 300, every: 30, unit: 'day', since: '2026-11-01', grace: 30 }, [
@@ -40,6 +40,8 @@ describe('balance', () => {
     // A reading taken after a top-up is what was left.
     const read = sim(keep, [log('topup', '2026-12-08', { amount: 1000 }), log('balance', '2026-12-08', { amount: 400 })])
     expect(ledger(read, '2026-12-08').amount).toBe(400)
+    // Lists show the newest first, the last one recorded on a day before the earlier ones.
+    expect(newestFirst([log('use', '2026-12-01'), ...read.logs]).map((l) => l.id)).toEqual(['balance2026-12-08', 'topup2026-12-08', 'use2026-12-01'])
   })
   test('spending past the balance is flagged until the next reading', () => {
     const s = sim({}, [log('topup', '2026-01-01', { amount: 500 }), log('use', '2026-01-05', { amount: 800, fromBalance: true })])

@@ -10,7 +10,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { blankKeep, blankLog, blankSim, themes, upsert, type Keep, type Sim } from '@/domain/model'
-import { carriers, keepPresets, simLabel } from '@/domain/sims'
+import { carriers, keepPresets, newestFirst, simLabel } from '@/domain/sims'
 import { useDebounced } from '@/hooks/use-debounced'
 import { useCarrierIcons, useUpdate, useWallet } from '@/lib/api'
 import { formatShort, today } from '@/lib/dates'
@@ -110,7 +110,7 @@ export function SimForm({ sim, onDone }: { sim?: Sim; onDone: (sim?: Sim) => voi
   // Porting can briefly put one number on two SIMs, so a repeat is pointed out, not refused.
   const twin = number ? wallet.sims.find((s) => s.id !== base.id && !s.closed && s.number === number) : undefined
   // Validity reported by a later entry replaces the rule's date.
-  const reported = sim?.logs.filter((l) => l.until).sort((a, b) => b.date.localeCompare(a.date))[0]
+  const reported = sim && newestFirst(sim.logs).find((l) => l.until)
 
   // Suggest the operator's icon as the carrier name is typed, until one is picked by hand.
   const [picked, setPicked] = useState(!!sim)
