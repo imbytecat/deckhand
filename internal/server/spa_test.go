@@ -22,13 +22,16 @@ func TestSPAFallback(t *testing.T) {
 		h.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path, nil))
 		return res
 	}
-	if res := get("/cards/abc"); res.Code != 200 || !strings.Contains(res.Body.String(), "app") {
+	if res := get("/cards/abc"); res.Code != 200 || !strings.Contains(res.Body.String(), "app") || res.Header().Get("Cache-Control") != "" {
 		t.Fatalf("client route not served: %d", res.Code)
 	}
-	if res := get("/favicon.svg"); !strings.Contains(res.Body.String(), "<svg/>") {
-		t.Fatal("static file not served")
+	if res := get("/favicon.svg"); !strings.Contains(res.Body.String(), "<svg/>") || res.Header().Get("Cache-Control") != "" {
+		t.Fatal("static file not served, or cached as if hashed")
 	}
-	if res := get("/assets/missing.js"); res.Code != 404 {
-		t.Fatalf("missing asset should 404, got %d", res.Code)
+	if res := get("/assets/app.js"); res.Code != 200 || res.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" {
+		t.Fatalf("hashed asset should be cached for good: %d %q", res.Code, res.Header().Get("Cache-Control"))
+	}
+	if res := get("/assets/missing.js"); res.Code != 404 || res.Header().Get("Cache-Control") != "" {
+		t.Fatalf("missing asset should 404 without caching, got %d", res.Code)
 	}
 }
