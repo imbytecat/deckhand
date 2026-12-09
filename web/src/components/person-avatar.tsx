@@ -1,5 +1,5 @@
 import type { Person } from '@/domain/model'
-import { cn } from '@/lib/utils'
+import { cn } from 'cn'
 import { personDot, personTone } from './person-tones'
 
 /** A person's initial on their colour, for places that also show the name. */
@@ -12,9 +12,9 @@ export function PersonAvatar({ person, className }: { person: Person; className?
 }
 
 /** A person as a Notion-style tag: their name on their colour, with an optional note such as a partial amount. */
-export function PersonTag({ person, note, className }: { person: Person; note?: string; className?: string }) {
+export function PersonTag({ person, note }: { person: Person; note?: string }) {
   return (
-    <span className={cn('inline-flex max-w-40 shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs leading-4 font-medium whitespace-nowrap', personTone[person.color], className)}>
+    <span className={cn('inline-flex max-w-40 shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs leading-4 font-medium whitespace-nowrap', personTone[person.color])}>
       <span className="truncate">{person.name}</span>
       {note && <span className="tabular font-normal opacity-75">{note}</span>}
     </span>

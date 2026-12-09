@@ -1,8 +1,4 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "ignoreDependencies": ["country-flag-icons"],
-  "ignoreIssues": {
-    "src/components/ui/**": ["exports", "types"],
-    "src/hooks/**": ["exports", "types"]
-  }
+  "ignoreDependencies": ["country-flag-icons"]
 }

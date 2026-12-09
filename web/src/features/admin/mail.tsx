@@ -6,12 +6,12 @@ import { Send, TriangleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import { z } from 'zod'
 import { FormField, FormRow } from '@/components/form'
-import { PageHeader, Panel, ToneBadge } from '@/components/page'
+import { PageHeader, Panel, QueryNote, ToneBadge } from '@/components/page'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { useAccount, useAdminActions, useSiteSettings, type MailProvider, type SiteSettingsView } from '@/lib/api'
+import { settingsBody, useAccount, useAdminActions, useSiteSettings, type MailProvider, type SiteSettingsView } from '@/lib/api'
 
 const providers: { value: MailProvider; label: string }[] = [
   { value: '', label: '不发邮件' },
@@ -23,14 +23,16 @@ const securities = [
   { value: 'starttls', label: 'STARTTLS', port: '587' },
   { value: 'none', label: '不加密', port: '25' },
 ] as const
+/** Saved when the port field holds no number: it is checked only while SMTP is the provider, so with another one it may be blank. */
+const defaultPort = Number(securities[0].port)
 
 const toForm = ({ mail }: SiteSettingsView) => ({
   provider: mail.provider,
   from: mail.from,
   fromName: mail.fromName,
   smtpHost: mail.smtpHost,
-  smtpPort: String(mail.smtpPort || 465),
-  smtpSecurity: mail.smtpSecurity || 'tls',
+  smtpPort: String(mail.smtpPort),
+  smtpSecurity: mail.smtpSecurity,
   smtpUser: mail.smtpUser,
   smtpPassword: '',
   cfAccount: mail.cfAccount,
@@ -43,7 +45,7 @@ function schemaFor(saved: SiteSettingsView) {
     .object({
       provider: z.enum(['', 'smtp', 'cloudflare']),
       from: z.string().trim(),
-      fromName: z.string().trim().max(60, '最多 60 个字符'),
+      fromName: z.string().trim().max(60, '「发件人名称」最多 60 个字'),
       smtpHost: z.string().trim(),
       smtpPort: z.string().trim(),
       smtpSecurity: z.enum(['tls', 'starttls', 'none']),
@@ -56,16 +58,16 @@ function schemaFor(saved: SiteSettingsView) {
       const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message })
       if (!v.provider) return
       if (!saved.siteURL) issue('provider', '先在「站点」里设置站点地址，邮件里的链接会用到它')
-      if (!z.email().safeParse(v.from).success) issue('from', '请输入有效的发件地址')
+      if (!z.email().safeParse(v.from).success) issue('from', '「发件地址」不是有效邮箱，请填写如 noreply@example.com 的地址')
       if (v.provider === 'smtp') {
-        if (!v.smtpHost) issue('smtpHost', '请填写 SMTP 服务器')
+        if (!v.smtpHost) issue('smtpHost', '请填写「SMTP 服务器」，例如 smtp.example.com')
         const port = Number(v.smtpPort)
-        if (!Number.isInteger(port) || port < 1 || port > 65535) issue('smtpPort', '1–65535')
-        if (v.smtpSecurity === 'none' && v.smtpUser) issue('smtpUser', '不加密的连接不能发送密码，请改用 SSL/TLS 或 STARTTLS')
-        if (v.smtpUser && !v.smtpPassword && !saved.smtpPasswordSet) issue('smtpPassword', '请填写密码')
+        if (!Number.isInteger(port) || port < 1 || port > 65535) issue('smtpPort', '「端口」须是 1–65535 的整数，如 465')
+        if (v.smtpSecurity === 'none' && v.smtpUser) issue('smtpUser', '「加密方式」为不加密时不能使用密码登录，请改选 SSL/TLS 或 STARTTLS，或清空「用户名」')
+        if (v.smtpUser && !v.smtpPassword && !saved.smtpPasswordSet) issue('smtpPassword', '已填写「用户名」，请同时填写「密码」')
       } else {
-        if (!/^[0-9a-f]{32}$/i.test(v.cfAccount)) issue('cfAccount', '账户 ID 是 32 位十六进制字符')
-        if (!v.cfToken && !saved.cfTokenSet) issue('cfToken', '请填写 API Token')
+        if (!/^[0-9a-f]{32}$/i.test(v.cfAccount)) issue('cfAccount', '「账户 ID」应为 32 位字母和数字，可在 Cloudflare 控制台复制')
+        if (!v.cfToken && !saved.cfTokenSet) issue('cfToken', '请填写「API Token」')
       }
     })
 }
@@ -78,11 +80,11 @@ function MailForm({ saved, email }: { saved: SiteSettingsView; email: string }) 
   const errors = form.formState.errors
   const submit = form.handleSubmit((mail) =>
     save.mutate(
-      { siteURL: saved.siteURL, registration: saved.registration, mail: { ...mail, smtpPort: Number(mail.smtpPort) || 465 } },
+      { ...settingsBody(saved), mail: { ...mail, smtpPort: Number(mail.smtpPort) || defaultPort } },
       {
         onSuccess: (view) => {
           form.reset(toForm(view))
-          toast.success(view.mailReady ? '邮件设置已保存，可以发一封测试邮件试试' : '已保存')
+          toast.success(view.mailReady ? '邮件设置已保存，可以发一封测试邮件试试' : '邮件设置已保存')
         },
       },
     ),
@@ -101,7 +103,6 @@ function MailForm({ saved, email }: { saved: SiteSettingsView; email: string }) 
                 <ToggleGroup
                   value={[field.value || 'off']}
                   onValueChange={(x) => x[0] && field.onChange(x[0] === 'off' ? '' : x[0])}
-                  variant="outline"
                   size="sm"
                   spacing={0}
                 >
@@ -114,13 +115,13 @@ function MailForm({ saved, email }: { saved: SiteSettingsView; email: string }) 
               )}
             />
           </FormField>
-          {provider === '' && <p className="text-sm text-muted-foreground">不发邮件时，忘记密码的用户需要管理员在「用户」里重置，会得到一个临时密码。</p>}
+          {provider === '' && <p className="text-sm text-muted-foreground">不发邮件时，忘记密码的用户需要联系管理员，由管理员在「用户」里生成重置链接转给 TA。</p>}
           {provider !== '' && (
             <FormRow>
-              <FormField label="发件地址" htmlFor="mail-from" error={errors.from?.message}>
+              <FormField label="发件地址" htmlFor="mail-from" error={errors.from?.message} hint="收件人看到的发信邮箱">
                 <Input id="mail-from" type="email" placeholder="noreply@example.com" {...form.register('from')} />
               </FormField>
-              <FormField label="发件人名称" htmlFor="mail-name" error={errors.fromName?.message}>
+              <FormField label="发件人名称" htmlFor="mail-name" error={errors.fromName?.message} hint="收件人看到的发信人名字，可留空">
                 <Input id="mail-name" placeholder="Deckhand 卡组" {...form.register('fromName')} />
               </FormField>
             </FormRow>
@@ -131,8 +132,8 @@ function MailForm({ saved, email }: { saved: SiteSettingsView; email: string }) 
                 <FormField label="SMTP 服务器" htmlFor="smtp-host" error={errors.smtpHost?.message}>
                   <Input id="smtp-host" placeholder="smtp.example.com" autoComplete="off" {...form.register('smtpHost')} />
                 </FormField>
-                <FormField label="端口" htmlFor="smtp-port" error={errors.smtpPort?.message}>
-                  <Input id="smtp-port" inputMode="numeric" {...form.register('smtpPort')} />
+                <FormField label="端口" htmlFor="smtp-port" error={errors.smtpPort?.message} hint="选「加密方式」后会自动填入常用端口">
+                  <Input id="smtp-port" placeholder="465" inputMode="numeric" {...form.register('smtpPort')} />
                 </FormField>
               </FormRow>
               <FormField label="加密方式">
@@ -149,7 +150,6 @@ function MailForm({ saved, email }: { saved: SiteSettingsView; email: string }) 
                         // Follow the usual port unless a custom one was typed.
                         if (securities.some((s) => s.port === form.getValues('smtpPort'))) form.setValue('smtpPort', next.port, { shouldDirty: true })
                       }}
-                      variant="outline"
                       size="sm"
                       spacing={0}
                     >
@@ -175,15 +175,15 @@ function MailForm({ saved, email }: { saved: SiteSettingsView; email: string }) 
           {provider === 'cloudflare' && (
             <>
               <FormRow>
-                <FormField label="账户 ID" htmlFor="cf-account" error={errors.cfAccount?.message}>
-                  <Input id="cf-account" autoComplete="off" className="font-mono" {...form.register('cfAccount')} />
+                <FormField label="账户 ID" htmlFor="cf-account" error={errors.cfAccount?.message} hint="Cloudflare 的账户 ID">
+                  <Input id="cf-account" placeholder="32 位字母和数字" autoComplete="off" className="font-mono" {...form.register('cfAccount')} />
                 </FormField>
                 <FormField label="API Token" htmlFor="cf-token" error={errors.cfToken?.message} hint={secretHint(saved.cfTokenSet)}>
                   <Input id="cf-token" type="password" autoComplete="new-password" placeholder={saved.cfTokenSet ? '••••••••' : undefined} {...form.register('cfToken')} />
                 </FormField>
               </FormRow>
               <p className="text-xs leading-relaxed text-muted-foreground">
-                通过 Cloudflare Email Service 的 HTTPS 接口发信，服务器不能连外网 SMTP 端口时也能用。先在 Cloudflare 控制台的 Email Service 里添加并验证发信域名，发件地址须属于这个域名；再创建带有“Email Sending: Edit”权限的 API Token。
+                通过 Cloudflare Email Service 的 HTTPS 接口发信，服务器不能连外网 SMTP 端口时也能用。先在 Cloudflare 控制台的 Email Service 里添加并验证发信域名，发件地址须属于这个域名；再创建带有「Email Sending: Edit」权限的 API Token。
               </p>
             </>
           )}
@@ -194,12 +194,12 @@ function MailForm({ saved, email }: { saved: SiteSettingsView; email: string }) 
             variant="outline"
             size="sm"
             disabled={!saved.mailReady || form.formState.isDirty || testMail.isPending}
-            onClick={() => testMail.mutate(undefined, { onSuccess: () => toast.success(`测试邮件已发到 ${email}，请查收`) })}
+            onClick={() => testMail.mutate(undefined, { onSuccess: () => toast.success(`测试邮件已发到 ${email}，请到收件箱查收`) })}
           >
             {testMail.isPending ? <Spinner /> : <Send />}
             发送测试邮件
           </Button>
-          {form.formState.isDirty && saved.mailReady && <span className="text-xs text-muted-foreground">先保存再测试</span>}
+          {form.formState.isDirty && saved.mailReady && <span className="text-xs text-muted-foreground">有未保存的修改，请先保存再发送测试邮件</span>}
           <Button type="submit" size="sm" className="ml-auto" disabled={save.isPending}>
             {save.isPending && <Spinner />}
             保存
@@ -235,7 +235,7 @@ export function AdminMailPage() {
           <MailForm saved={saved} email={account.data?.email ?? ''} />
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground">{settings.isError ? settings.error.message : '加载中…'}</p>
+        <QueryNote error={settings.error} />
       )}
     </>
   )

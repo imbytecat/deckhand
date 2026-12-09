@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
-import { PageHeader, Panel, Section } from '@/components/page'
+import { PageHeader, Panel, QueryNote, Section } from '@/components/page'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
@@ -43,7 +43,7 @@ function SiteAddress({ saved }: { saved: SiteSettingsView }) {
             {!valid ? (
               <p className="text-xs text-destructive">须为 http(s) 网址，例如 https://cards.example.com</p>
             ) : (
-              !saved.siteURL && <p className="text-xs text-muted-foreground">还没有设置。不设置的话，邮件里的链接无法生成。</p>
+              !saved.siteURL && <p className="text-xs text-muted-foreground">还没有设置。不设置的话，邮件里的链接无法生成，邮件功能也无法启用。</p>
             )}
           </div>
           <div className="flex justify-end border-t bg-muted/30 px-5 py-3.5">
@@ -65,7 +65,7 @@ function Registration({ saved }: { saved: SiteSettingsView }) {
       <Panel className="flex items-center justify-between gap-4 px-5 py-4">
         <div className="min-w-0">
           <p className="text-sm font-medium">开放注册</p>
-          <p className="text-xs text-muted-foreground">默认关闭。关闭时，其他人通过管理员在「用户」里新建的账户，或分账邀请链接加入；已有账户不受影响。</p>
+          <p className="text-xs text-muted-foreground">默认关闭。关闭时，新账户只能由管理员在「用户」里创建，或通过分账邀请链接注册；已有账户不受影响。</p>
         </div>
         <Switch
           aria-label="开放注册"
@@ -89,7 +89,7 @@ export function AdminSitePage() {
           <Registration saved={settings.data} />
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground">{settings.isError ? settings.error.message : '加载中…'}</p>
+        <QueryNote error={settings.error} />
       )}
     </>
   )

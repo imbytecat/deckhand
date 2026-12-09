@@ -30,13 +30,13 @@ func ResetEmail(siteURL, to, token, valid string) Message {
 
 func WelcomeEmail(siteURL, to, admin, token string) Message {
 	link := siteURL + "/reset/" + token
-	lines := []string{"你好，", admin + " 为你在 Deckhand 创建了账户，登录邮箱是 " + to + "。", "点击下面的链接设置密码，链接 3 天内有效，只能使用一次。过期的话，在登录页点“忘记密码？”重新获取。"}
+	lines := []string{"你好，", admin + " 为你在 Deckhand 创建了账户，登录邮箱是 " + to + "。", "点击下面的链接设置密码，链接 3 天内有效，只能使用一次。过期的话，在登录页点「忘记密码？」重新获取。", "如果你不认识 " + admin + "，或不需要这个账户，忽略这封邮件即可。"}
 	return Message{To: to, Subject: "你的 Deckhand 账户已创建", Text: strings.Join(lines, "\n\n") + "\n\n" + link + "\n", HTML: layout(lines, link, "设置密码")}
 }
 
 func InviteEmail(siteURL, to, owner, token string) Message {
 	link := siteURL + "/invite/" + token
-	lines := []string{"你好，", owner + " 在 Deckhand 邀请你查看 TA 记给你的分账。", "打开下面的链接，登录或注册后接受邀请，就能查看 TA 划给你的消费、你的还款和待还金额。链接 7 天内有效，只能使用一次。"}
+	lines := []string{"你好，", owner + " 在 Deckhand 邀请你查看 TA 记给你的分账。", "打开下面的链接，登录或注册后接受邀请，就能查看 TA 划给你的消费、你的还款和待还金额。链接 7 天内有效，只能使用一次。", "如果你不认识 TA，或不想查看，忽略这封邮件即可，不会有任何改动。"}
 	return Message{To: to, Subject: owner + " 邀请你查看分账", Text: strings.Join(lines, "\n\n") + "\n\n" + link + "\n", HTML: layout(lines, link, "查看邀请")}
 }
 

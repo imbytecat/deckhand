@@ -5,13 +5,13 @@ import { EmptyState, PageHeader, Section, StatusBadge } from '@/components/page'
 import { SimAvatar, SimFace } from '@/components/sim-face'
 import { Button } from '@/components/ui/button'
 import type { Sim } from '@/domain/model'
-import { activePlans, byUrgency, keepState, keepStatus, simLabel, yearCost, type KeepState } from '@/domain/sims'
+import { activePlans, keepState, keepStatus, simLabel, simsByUrgency, yearCost, type KeepState } from '@/domain/sims'
 import { useWallet } from '@/lib/api'
 import { formatShort } from '@/lib/dates'
 import { money } from '@/lib/money'
 import { formatPhone } from '@/lib/phone'
 import { regionName } from '@/lib/regions'
-import { cn } from '@/lib/utils'
+import { cn } from 'cn'
 
 export function AddSimButton({ variant }: { variant?: 'outline' }) {
   const open = useEditor()
@@ -69,7 +69,7 @@ function SimTile({ sim, state, className }: { sim: Sim; state: KeepState; classN
 
 export function SimsPage() {
   const wallet = useWallet()
-  const rows = byUrgency(wallet.sims)
+  const rows = simsByUrgency(wallet.sims)
   const open = rows.filter((r) => r.state.phase !== 'closed')
   const closed = rows.filter((r) => r.state.phase === 'closed')
   const cost = [...yearCost(wallet.sims)].filter(([, n]) => n > 0).map(([c, n]) => money(n, c, { trim: true }))

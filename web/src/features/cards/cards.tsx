@@ -69,7 +69,7 @@ function AddCardButton() {
         添加信用卡
       </Button>
       <DropdownMenu>
-        <DropdownMenuTrigger render={<Button className="rounded-l-none border-l border-l-primary-foreground/20 px-2" aria-label="从模板添加" />}>
+        <DropdownMenuTrigger render={<Button className="rounded-l-none border-l border-l-primary-foreground/20 px-2" aria-label="从模板添加信用卡" />}>
           <ChevronDown />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-56">
@@ -81,12 +81,12 @@ function AddCardButton() {
                 <span className="truncate">
                   {t.bank} {t.name}
                 </span>
-                <span className="ml-auto text-xs text-muted-foreground">{t.perks.length} 项</span>
+                <span className="ml-auto text-xs text-muted-foreground">{t.perks.length} 项权益</span>
               </DropdownMenuItem>
             ))}
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
-          <DropdownMenuItem render={<Link to="/settings" />}>管理模板…</DropdownMenuItem>
+          <DropdownMenuItem render={<Link to="/settings" />}>到设置里管理模板…</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
@@ -129,7 +129,7 @@ export function CardsPage() {
         <div className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             {regions.length > 1 ? (
-              <ToggleGroup value={[region]} onValueChange={(v) => v[0] && setRegion(v[0] as string)} variant="outline" size="sm" spacing={1.5}>
+              <ToggleGroup value={[region]} onValueChange={(v) => v[0] && setRegion(v[0] as string)} size="sm" spacing={1.5}>
                 <ToggleGroupItem value="all" className="rounded-full px-3">
                   全部
                 </ToggleGroupItem>
@@ -147,7 +147,7 @@ export function CardsPage() {
               <InputGroupAddon>
                 <Search />
               </InputGroupAddon>
-              <InputGroupInput placeholder="搜索银行、卡名、尾号" value={query} onChange={(e) => setQuery(e.target.value)} />
+              <InputGroupInput placeholder="搜索银行、卡片名称或卡号后四位" aria-label="搜索信用卡" value={query} onChange={(e) => setQuery(e.target.value)} />
             </InputGroup>
           </div>
           <div className="grid grid-cols-1 gap-x-6 gap-y-8 sm:grid-cols-2 xl:grid-cols-3">
@@ -155,10 +155,10 @@ export function CardsPage() {
               <CardTile key={c.id} card={c} />
             ))}
           </div>
-          {!cards.length && <p className="py-10 text-center text-sm text-muted-foreground">没有匹配的卡片</p>}
+          {!cards.length && <p className="py-10 text-center text-sm text-muted-foreground">没有符合条件的卡片，换个关键词或地区试试</p>}
         </div>
       ) : (
-        <EmptyState icon={WalletCards} title="卡包是空的" description="添加卡片后，可以记录账单、年费，并跟踪每张卡的权益。" className="py-16">
+        <EmptyState icon={WalletCards} title="还没有信用卡" description="添加卡片后，可以记录账单、年费，并跟踪每张卡的权益。" className="py-16">
           <AddCardButton />
         </EmptyState>
       )}

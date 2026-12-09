@@ -1,8 +1,7 @@
 // Package cardart looks up card art in the CardArt gallery (https://cardart.cc/) so users can pick a
 // design for a card. The gallery is only a source: its search is asked while the user types,
-// previews are proxied for the picker, and a design the user picks is downloaded once and kept as a
-// local copy. The card stores its own crop of that picture, so nothing depends on the gallery
-// afterwards.
+// previews are proxied for the picker, and a design the user picks is downloaded once and cut into
+// the card's face, which the server stores. Nothing depends on the gallery afterwards.
 package cardart
 
 import (
@@ -17,15 +16,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 )
 
 const (
-	defaultBase = "https://cardart.cc"
-	// Searches are one keystroke away from each other; a short memory of answers keeps the traffic low.
-	searchTTL    = 10 * time.Minute
-	maxSearches  = 64
+	defaultBase  = "https://cardart.cc"
 	maxResults   = 24
 	maxPreview   = 2 << 20
 	maxCardBytes = 8 << 20
@@ -45,7 +40,8 @@ var (
 // ErrNotFound means the gallery has no such card art.
 var ErrNotFound = errors.New("card art not found")
 
-// Hit is one search result. Preview and Copy are paths on this server, never on the gallery.
+// Hit is one search result. The picker asks this server for its preview and to pick it by ID and
+// Version, so the browser never talks to the gallery.
 type Hit struct {
 	ID      string `json:"id"`
 	Version string `json:"version"`
@@ -53,20 +49,11 @@ type Hit struct {
 	Issuer  string `json:"issuer"`
 }
 
-// Gallery asks the CardArt site for card art. It stores nothing itself: the server keeps the picture
-// a user picks, together with that user's data.
+// Gallery asks the CardArt site for card art. It stores nothing: the server keeps the face cut from
+// a picture a user picks.
 type Gallery struct {
 	base   string
 	client *http.Client
-
-	mu      sync.Mutex
-	results map[string]found
-	order   []string
-}
-
-type found struct {
-	hits  []Hit
-	until time.Time
 }
 
 // New returns a gallery backed by the CardArt site at base; an empty base means the public one.
@@ -74,7 +61,7 @@ func New(base string) *Gallery {
 	if base == "" {
 		base = defaultBase
 	}
-	return &Gallery{base: strings.TrimRight(base, "/"), client: &http.Client{Timeout: 12 * time.Second}, results: map[string]found{}}
+	return &Gallery{base: strings.TrimRight(base, "/"), client: &http.Client{Timeout: 12 * time.Second}}
 }
 
 func (g *Gallery) get(ctx context.Context, path string, limit int64) (body []byte, status int, err error) {
@@ -106,12 +93,6 @@ func (g *Gallery) Search(ctx context.Context, query string) ([]Hit, error) {
 	if q == "" || len(q) > 80 {
 		return []Hit{}, nil
 	}
-	g.mu.Lock()
-	cached, ok := g.results[q]
-	g.mu.Unlock()
-	if ok && time.Now().Before(cached.until) {
-		return cached.hits, nil
-	}
 	body, status, err := g.get(ctx, "/api/search?"+url.Values{"q": {q}}.Encode(), 1<<20)
 	if err != nil {
 		return nil, err
@@ -119,16 +100,7 @@ func (g *Gallery) Search(ctx context.Context, query string) ([]Hit, error) {
 	if status != 200 {
 		return nil, fmt.Errorf("search: status %d", status)
 	}
-	hits := parse(body)
-	g.mu.Lock()
-	if len(g.order) >= maxSearches {
-		delete(g.results, g.order[0])
-		g.order = g.order[1:]
-	}
-	g.results[q] = found{hits, time.Now().Add(searchTTL)}
-	g.order = append(g.order, q)
-	g.mu.Unlock()
-	return hits, nil
+	return parse(body), nil
 }
 
 func parse(body []byte) []Hit {

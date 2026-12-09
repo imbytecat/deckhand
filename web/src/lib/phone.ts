@@ -16,7 +16,7 @@ const group = (national: string, dial: string) => new AsYouType().input(dial + n
 export function phoneText(e164: string, region: string) {
   const dial = dialCode(region)
   if (dial && e164.startsWith(dial)) return group(e164.slice(dial.length), dial)
-  return e164 && (parsePhoneNumberFromString(e164)?.formatInternational() ?? e164)
+  return formatPhone(e164)
 }
 
 /** A typical mobile number of the region, as the phone input shows it. */

@@ -26,7 +26,7 @@ export function ArtPicker({ seed, onPick, onClose }: { seed: string; onPick: (im
     try {
       const { image } = await pickArt.mutateAsync(hit)
       onPick(image)
-      toast.success('已保存这张卡面')
+      toast.success('已选用这张卡面')
       onClose()
     } catch (err) {
       toast.error((err as Error).message)
@@ -42,10 +42,10 @@ export function ArtPicker({ seed, onPick, onClose }: { seed: string; onPick: (im
           <InputGroupAddon>
             <Search />
           </InputGroupAddon>
-          <InputGroupInput value={query} onChange={(e) => setQuery(e.target.value)} placeholder="银行或卡片名称" autoFocus aria-label="搜索卡面" />
+          <InputGroupInput value={query} onChange={(e) => setQuery(e.target.value)} placeholder="例如 招商银行 经典白" autoFocus aria-label="搜索卡面" />
           {query && (
             <InputGroupAddon align="inline-end">
-              <button type="button" aria-label="清空" onClick={() => setQuery('')} className="grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-muted">
+              <button type="button" aria-label="清空搜索词" onClick={() => setQuery('')} className="grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-muted">
                 <X className="size-3.5" />
               </button>
             </InputGroupAddon>
@@ -69,7 +69,7 @@ export function ArtPicker({ seed, onPick, onClose }: { seed: string; onPick: (im
           <ImageOff className="size-5" />
           {query.trim().length > 1 ? (
             <>
-              <p className="text-xs">没有找到匹配的卡面</p>
+              <p className="text-xs">没有找到匹配的卡面，换个关键词试试</p>
               {terms.length > 0 && (
                 <div className="flex flex-wrap justify-center gap-1.5">
                   {terms.map((term) => (
@@ -86,7 +86,7 @@ export function ArtPicker({ seed, onPick, onClose }: { seed: string; onPick: (im
               )}
             </>
           ) : (
-            <p className="text-xs">输入银行或卡片名称</p>
+            <p className="text-xs">输入银行或卡片名称来搜索卡面</p>
           )}
         </div>
       ) : (
@@ -119,7 +119,7 @@ export function ArtPicker({ seed, onPick, onClose }: { seed: string; onPick: (im
           </div>
           <p className="flex items-center gap-1 text-[10px] text-muted-foreground">
             <Check className="size-3" />
-            选中后保存到你的账户，之后不再依赖卡面库
+            点选一张即可用作这张卡的卡面；图片会保存到你的服务器，之后不再依赖卡面库
           </p>
         </>
       )}

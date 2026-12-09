@@ -1,41 +1,35 @@
 // Package carriers finds mobile carrier icons in the NekokoLPA operator-icons catalog.
 // The icons have no license, so nothing is bundled: catalogs are fetched per region while the user
-// searches, kept in memory and, when there is a disk cache, on disk as well. That way search still
-// works for a region once it has been searched, even if the icon site cannot be reached.
+// searches and stored in the database. Search keeps working for a region once it has been searched,
+// even when the icon site cannot be reached.
 package carriers
 
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
 	"github.com/BurntSushi/toml"
 
-	"deckhand/internal/cache"
 	"deckhand/internal/wallet"
 )
 
 const (
 	defaultBase = "https://operator-icons.pages.dev"
-	catalogTTL  = 24 * time.Hour
-	maxIcons    = 256
-	maxMatches  = 12
-	maxListing  = 60
-	maxCatalog  = 1 << 20
-	// Operator icons are small PNGs; the cache stays bounded however many are asked for.
-	maxIconBytes  = 256 << 10
-	maxCacheBytes = 16 << 20
-	// Upstream has no icon for these references; asking again within the hour is not worth it.
-	missTTL   = time.Hour
-	maxMisses = 1024
+	// catalogTTL is how long a stored catalog answers before upstream is asked for a newer one.
+	catalogTTL   = 24 * time.Hour
+	maxMatches   = 12
+	maxListing   = 60
+	maxCatalog   = 1 << 20
+	maxIconBytes = 256 << 10
 )
 
 // regionMCCs maps an ISO 3166 alpha-2 region to the mobile country codes of its catalogs.
@@ -61,23 +55,11 @@ type Match struct {
 	Name string `json:"name"`
 }
 
-// Directory looks up carrier icons upstream and caches what it learns.
+// Directory looks up carrier icons upstream, keeping the catalogs it fetches in the database.
 type Directory struct {
 	base   string
 	client *http.Client
-	store  *cache.Store
-
-	mu       sync.Mutex
-	catalogs map[string]catalogEntry
-	icons    map[string][]byte
-	order    []string // icon references, oldest first
-	size     int      // bytes held in icons
-	misses   map[string]time.Time
-}
-
-type catalogEntry struct {
-	operators []operator // nil when upstream has no such catalog
-	fetched   time.Time
+	db     *sql.DB
 }
 
 type operator struct {
@@ -95,17 +77,14 @@ type gid struct {
 	IconScope     string   `toml:"icon_scope"`
 }
 
-// New returns a directory backed by the operator-icons site at base; an empty base means the public
-// one. A nil store keeps catalogs in memory only.
-func New(base string, store *cache.Store) *Directory {
+// New returns a directory backed by the operator-icons site at base, an empty base meaning the
+// public one, that stores catalogs in db.
+func New(base string, db *sql.DB) *Directory {
 	if base == "" {
 		base = defaultBase
 	}
-	return &Directory{base: strings.TrimRight(base, "/"), client: &http.Client{Timeout: 8 * time.Second}, store: store, catalogs: map[string]catalogEntry{}, icons: map[string][]byte{}, misses: map[string]time.Time{}}
+	return &Directory{base: strings.TrimRight(base, "/"), client: &http.Client{Timeout: 8 * time.Second}, db: db}
 }
-
-// catalogKey names one catalog in the disk cache: a plain key, so no MCC ever becomes a path.
-func catalogKey(mcc string) string { return "carriers/catalog/" + mcc }
 
 func (d *Directory) get(ctx context.Context, path string, limit int64) (body []byte, status int, err error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", d.base+path, nil)
@@ -127,88 +106,48 @@ func (d *Directory) get(ctx context.Context, path string, limit int64) (body []b
 	return body, 200, err
 }
 
-// catalog returns the operators of one MCC; 404s count as an empty catalog. Memory comes first,
-// then a fresh copy on disk, then upstream. When upstream fails, an older copy is used, so search
-// keeps working without the icon site, and the failure is not cached.
+// catalog returns the operators of one MCC. The stored copy answers for a day; after that upstream
+// is asked again, and when it cannot be reached the old copy still answers. A region upstream has
+// no catalog for is stored empty, so it is not asked about again for a day either.
 func (d *Directory) catalog(ctx context.Context, mcc string) ([]operator, error) {
-	d.mu.Lock()
-	cached, have := d.catalogs[mcc]
-	d.mu.Unlock()
-	if have && time.Since(cached.fetched) < catalogTTL {
-		return cached.operators, nil
-	}
-	if operators, written, ok := d.stored(mcc); ok && time.Since(written) < catalogTTL {
-		d.keepCatalog(mcc, operators)
-		return operators, nil
-	}
-	operators, err := d.fetchCatalog(ctx, mcc)
-	if err != nil {
-		if have {
-			return cached.operators, nil
-		}
-		if operators, ok := d.storedAnyAge(mcc); ok {
-			d.keepCatalog(mcc, operators)
-			return operators, nil
-		}
+	var body []byte
+	var fetched int64
+	err := d.db.QueryRowContext(ctx, "SELECT body, fetched FROM carrier_catalogs WHERE mcc=?", mcc).Scan(&body, &fetched)
+	stored := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	d.keepCatalog(mcc, operators)
-	return operators, nil
-}
-
-// keepCatalog remembers a catalog in memory.
-func (d *Directory) keepCatalog(mcc string, operators []operator) {
-	d.mu.Lock()
-	d.catalogs[mcc] = catalogEntry{operators, time.Now()}
-	d.mu.Unlock()
-}
-
-// stored reads a catalog from the disk cache, without caring how old it is.
-func (d *Directory) storedAnyAge(mcc string) ([]operator, bool) {
-	operators, _, ok := d.stored(mcc)
-	return operators, ok
-}
-
-// stored reads a catalog from the disk cache and reports when it was written.
-func (d *Directory) stored(mcc string) ([]operator, time.Time, bool) {
-	if d.store == nil {
-		return nil, time.Time{}, false
+	if !stored || time.Since(time.Unix(fetched, 0)) >= catalogTTL {
+		fresh, err := d.fetchCatalog(ctx, mcc)
+		switch {
+		case err == nil:
+			body = fresh
+			if _, err = d.db.ExecContext(ctx, `INSERT INTO carrier_catalogs(mcc, body, fetched) VALUES(?, ?, ?)
+				ON CONFLICT(mcc) DO UPDATE SET body=excluded.body, fetched=excluded.fetched`, mcc, body, time.Now().Unix()); err != nil {
+				return nil, err
+			}
+		case !stored:
+			return nil, err
+		}
 	}
-	body, written, ok := d.store.Get(catalogKey(mcc))
-	if !ok {
-		return nil, time.Time{}, false
-	}
-	operators, err := parseCatalog(body)
-	return operators, written, err == nil
+	return parseCatalog(body)
 }
 
-func (d *Directory) fetchCatalog(ctx context.Context, mcc string) ([]operator, error) {
+// fetchCatalog downloads one catalog; a 404 is a region without one, an empty catalog.
+func (d *Directory) fetchCatalog(ctx context.Context, mcc string) ([]byte, error) {
 	body, status, err := d.get(ctx, "/catalog/"+mcc+".toml", maxCatalog)
-	if err != nil {
+	switch {
+	case err != nil:
 		return nil, err
-	}
-	switch status {
-	case 200:
-	case 404:
-		// A region upstream has no catalog for; remembered as empty so search does not ask again.
-		d.remember(mcc, nil)
-		return nil, nil
-	default:
+	case status == 404:
+		return []byte{}, nil
+	case status != 200:
 		return nil, fmt.Errorf("catalog %s: status %d", mcc, status)
 	}
-	operators, err := parseCatalog(body)
-	if err != nil {
+	if _, err = parseCatalog(body); err != nil {
 		return nil, fmt.Errorf("catalog %s: %w", mcc, err)
 	}
-	d.remember(mcc, body)
-	return operators, nil
-}
-
-// remember keeps a catalog on disk when there is a cache; a failing disk never fails a search.
-func (d *Directory) remember(mcc string, body []byte) {
-	if d.store != nil {
-		_ = d.store.Put(catalogKey(mcc), body)
-	}
+	return body, nil
 }
 
 // parseCatalog reads one catalog file; an empty body is a region with no operators.
@@ -407,50 +346,22 @@ func (d *Directory) Search(ctx context.Context, region, name string) ([]Match, e
 
 var pngSignature = []byte("\x89PNG\r\n\x1a\n")
 
-// Icon returns the PNG for a "<scope>/<name>" reference.
+// Icon downloads the PNG for a "<scope>/<name>" reference. Icons never change upstream, so the
+// server keeps each one it serves and asks for it only once.
 func (d *Directory) Icon(ctx context.Context, ref string) ([]byte, error) {
 	if !wallet.IconOK(ref) {
 		return nil, ErrNotFound
 	}
-	d.mu.Lock()
-	cached, ok := d.icons[ref]
-	missing := time.Now().Before(d.misses[ref])
-	d.mu.Unlock()
-	if ok {
-		return cached, nil
-	}
-	if missing {
-		return nil, ErrNotFound
-	}
 	body, status, err := d.get(ctx, "/icons/"+ref+".png", maxIconBytes)
-	if err != nil {
-		return nil, err
-	}
 	switch {
+	case err != nil:
+		return nil, err
 	case status == 404:
-		d.mu.Lock()
-		if len(d.misses) >= maxMisses {
-			clear(d.misses)
-		}
-		d.misses[ref] = time.Now().Add(missTTL)
-		d.mu.Unlock()
 		return nil, ErrNotFound
 	case status != 200:
 		return nil, fmt.Errorf("icon %s: status %d", ref, status)
 	case !bytes.HasPrefix(body, pngSignature):
 		return nil, fmt.Errorf("icon %s: not a PNG", ref)
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if _, ok := d.icons[ref]; !ok {
-		for len(d.order) > 0 && (len(d.order) >= maxIcons || d.size+len(body) > maxCacheBytes) {
-			d.size -= len(d.icons[d.order[0]])
-			delete(d.icons, d.order[0])
-			d.order = d.order[1:]
-		}
-		d.icons[ref] = body
-		d.order = append(d.order, ref)
-		d.size += len(body)
 	}
 	return body, nil
 }

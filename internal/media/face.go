@@ -2,6 +2,7 @@ package media
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"image"
 
@@ -19,10 +20,23 @@ const (
 
 	// CardRatio is the shape of an ID-1 card (85.6 × 53.98 mm).
 	CardRatio = 85.6 / 53.98
+
+	// MaxPixels bounds the pictures Face accepts: a 50-megapixel photo is the largest a phone takes
+	// at full resolution. Decoding needs about four bytes a pixel, so this caps one picture at
+	// around 200 MB while it is being cut.
+	MaxPixels = 50_000_000
 )
 
-// ErrPicture means the bytes are not a picture this app can read.
-var ErrPicture = errors.New("media: not a picture")
+var (
+	// ErrPicture means the bytes are not a picture this app can read.
+	ErrPicture = errors.New("media: not a picture")
+	// ErrTooLarge means the picture has more than MaxPixels pixels.
+	ErrTooLarge = errors.New("media: too many pixels")
+)
+
+// working admits two pictures at a time, so a burst of uploads waits its turn instead of holding
+// several large pictures in memory at once.
+var working = make(chan struct{}, 2)
 
 // Crop is where a face is cut from a picture and how large the face is: X, Y, Width and Height are
 // the part of the source that is kept, in its own pixels; OutWidth and OutHeight are the size the
@@ -49,8 +63,22 @@ func CardCrop(width, height int) Crop {
 	}
 }
 
-// Face turns an uploaded picture into the WebP a card face is drawn from.
-func Face(src []byte) ([]byte, error) {
+// Face turns an uploaded picture into the WebP a card face is drawn from. The size is read from
+// the header first, so a picture too large to decode is refused before any pixel is.
+func Face(ctx context.Context, src []byte) ([]byte, error) {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(src))
+	if err != nil {
+		return nil, ErrPicture
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > MaxPixels {
+		return nil, ErrTooLarge
+	}
+	select {
+	case working <- struct{}{}:
+		defer func() { <-working }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	img, err := imaging.Decode(bytes.NewReader(src), imaging.AutoOrientation(true))
 	if err != nil {
 		return nil, ErrPicture
@@ -73,13 +101,4 @@ func FaceImage(img image.Image) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
-}
-
-// FaceSize reads the size of a stored face without decoding its pixels.
-func FaceSize(data []byte) (image.Point, error) {
-	cfg, err := webp.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return image.Point{}, ErrPicture
-	}
-	return image.Pt(cfg.Width, cfg.Height), nil
 }

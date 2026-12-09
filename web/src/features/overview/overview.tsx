@@ -4,20 +4,21 @@ import {
 } from 'lucide-react'
 import { CardFace } from '@/components/card-face'
 import { useEditor, usePerkSheet } from '@/components/editor-context'
-import { EmptyState, PageHeader, Panel, Section, ToneBadge } from '@/components/page'
+import { DateStamp, EmptyState, PageHeader, Panel, Section, ToneBadge } from '@/components/page'
 import { PerkGlyph } from '@/components/perk-icon'
 import { SimAvatar } from '@/components/sim-face'
 import { Button } from '@/components/ui/button'
 import { agenda, type AgendaItem, type AgendaKind } from '@/domain/agenda'
-import { byUrgency, progress } from '@/domain/perks'
-import { byUrgency as simsByUrgency } from '@/domain/sims'
+import { markPaid } from '@/domain/billing'
+import { perkSummary } from '@/domain/perks'
+import { simsByUrgency } from '@/domain/sims'
 import { PerkTile } from '@/features/perks/tiles'
 import { AddSimButton, SimLine } from '@/features/sims/sims'
 import { SharedSummary } from '@/features/split/shared'
 import { useInHome, useUpdate, useWallet } from '@/lib/api'
-import { formatDate, formatFullDate, today } from '@/lib/dates'
-import { currencyName, money } from '@/lib/money'
-import { cn } from '@/lib/utils'
+import { formatFullDate, today } from '@/lib/dates'
+import { currencyName, money, sumByCurrency } from '@/lib/money'
+import { cn } from 'cn'
 
 function greeting() {
   const h = new Date().getHours()
@@ -30,8 +31,7 @@ function Outstanding() {
   const { update, pending } = useUpdate()
   const home = wallet.homeCurrency
   const unpaid = wallet.bills.filter((b) => !b.paid).sort((a, b) => a.due.localeCompare(b.due))
-  const totals = new Map<string, number>()
-  for (const b of unpaid) totals.set(b.currency, (totals.get(b.currency) ?? 0) + b.amount)
+  const totals = sumByCurrency(unpaid, (b) => b.currency, (b) => b.amount)
   const { total, foreign, missing, pending: converting } = useInHome(totals, home)
   const next = unpaid[0]
   const card = next && wallet.cards.find((c) => c.id === next.cardId)
@@ -60,16 +60,13 @@ function Outstanding() {
         <div className="mt-auto flex flex-wrap items-center gap-3 rounded-2xl bg-muted/50 p-3">
           {next && card ? (
             <>
-              <div className="grid size-10 place-items-center rounded-xl bg-background text-center leading-none shadow-xs">
-                <span className="tabular text-sm font-semibold">{formatDate(next.due, 'd')}</span>
-                <span className="text-[10px] text-muted-foreground">{formatDate(next.due, 'M月')}</span>
-              </div>
+              <DateStamp date={next.due} className="grid size-10 place-items-center rounded-xl bg-background shadow-xs" />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium">
-                  下一笔：{card.bank} {card.name}
+                  最近一笔待还：{card.bank} {card.name}
                 </p>
                 <p className="tabular text-xs text-muted-foreground">
-                  {money(next.amount, next.currency)} · {formatFullDate(next.due)}
+                  {money(next.amount, next.currency)} · {formatFullDate(next.due)} 到期
                 </p>
               </div>
               <Button
@@ -77,12 +74,10 @@ function Outstanding() {
                 variant="outline"
                 className="w-full sm:w-auto"
                 disabled={pending}
-                onClick={() =>
-                  void update((w) => ({ ...w, bills: w.bills.map((b) => (b.id === next.id ? { ...b, paid: true, paidOn: today() } : b)) }), '已标记还清')
-                }
+                onClick={() => void update((w) => markPaid(w, next.id), `已将「${card.bank} ${card.name}」${money(next.amount, next.currency)} 的账单标为已还清`)}
               >
                 <CircleCheck />
-                标记已还
+                标记这笔已还清
               </Button>
             </>
           ) : (
@@ -107,9 +102,13 @@ function Stat({ icon: Icon, label, value, hint, to }: { icon: typeof CreditCard;
         <span className="hidden size-10 shrink-0 place-items-center rounded-2xl bg-muted text-muted-foreground md:grid">
           <Icon className="size-5" />
         </span>
-        <div className="flex min-w-0 flex-1 items-baseline justify-between gap-3 sm:block">
-          <p className="truncate text-xs text-muted-foreground">{label}</p>
-          <p className="tabular text-base font-semibold tracking-tight whitespace-nowrap sm:text-xl">{value}</p>
+        {/* Wide screens stack the tiles in a column with room for the hint at their side; narrower ones put it under the figures. */}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-baseline justify-between gap-3 sm:block">
+            <p className="truncate text-xs text-muted-foreground">{label}</p>
+            <p className="tabular text-base font-semibold tracking-tight whitespace-nowrap sm:text-xl">{value}</p>
+          </div>
+          <p className="text-xs text-pretty text-muted-foreground lg:hidden">{hint}</p>
         </div>
         <span className="hidden max-w-28 text-right text-xs text-muted-foreground lg:block">{hint}</span>
       </Panel>
@@ -144,10 +143,7 @@ function AgendaRow({ item }: { item: AgendaItem }) {
   }
   return (
     <button type="button" onClick={act} className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50">
-      <div className="tabular w-11 shrink-0 text-center leading-tight">
-        <div className="text-sm font-semibold">{formatDate(item.date, 'd')}</div>
-        <div className="text-[10px] text-muted-foreground">{formatDate(item.date, 'M月')}</div>
-      </div>
+      <DateStamp date={item.date} className="w-11" />
       {perk ? (
         <PerkGlyph icon={perk.icon} className="size-8" />
       ) : item.sim ? (
@@ -177,13 +173,9 @@ export function OverviewPage() {
   const items = agenda(wallet)
   const month = today().slice(0, 7)
   const monthly = wallet.expenses.filter((e) => e.date.startsWith(month))
-  const monthTotals = new Map<string, number>()
-  for (const e of monthly) monthTotals.set(e.to, (monthTotals.get(e.to) ?? 0) + e.settled)
-  const spent = useInHome(monthTotals, wallet.homeCurrency)
-  const live = wallet.perks.filter((p) => p.type !== 'info' && progress(p, wallet).window.state === 'active')
-  const usable = live.filter((p) => p.type === 'quota' && !progress(p, wallet).exhausted)
-  const goals = live.filter((p) => p.type === 'goal' && !progress(p, wallet).done)
-  const highlight = [...live].sort(byUrgency(wallet)).slice(0, 6)
+  const spent = useInHome(sumByCurrency(monthly, (e) => e.to, (e) => e.settled), wallet.homeCurrency)
+  const { usable, running, urgent } = perkSummary(wallet)
+  const highlight = urgent.slice(0, 6)
   const regions = new Set(wallet.cards.map((c) => c.region)).size
   const sims = simsByUrgency(wallet.sims).filter((r) => r.state.phase !== 'closed')
   const hasCards = wallet.cards.length > 0
@@ -192,29 +184,27 @@ export function OverviewPage() {
     return (
       <>
         <PageHeader title={greeting()} description={formatFullDate(today())} />
-        <div className="mb-6 space-y-3 empty:hidden">
+        <div className="space-y-6">
           <SharedSummary />
+          <EmptyState
+            icon={WalletCards}
+            title="从添加第一张卡开始"
+            description="信用卡记录账期、年费和权益，每一笔消费自动计入；手机卡按运营商的规则提醒保号。"
+            className="py-16"
+          >
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button onClick={() => open({ kind: 'card' })}>添加信用卡</Button>
+              <AddSimButton variant="outline" />
+            </div>
+          </EmptyState>
         </div>
-        <EmptyState
-          icon={WalletCards}
-          title="从添加第一张卡开始"
-          description="信用卡记录账期、年费和权益，每一笔消费自动计入；手机卡按运营商的规则提醒保号。"
-          className="py-16"
-        >
-          <div className="flex flex-wrap justify-center gap-2">
-            <Button onClick={() => open({ kind: 'card' })}>添加信用卡</Button>
-            <AddSimButton variant="outline" />
-          </div>
-        </EmptyState>
       </>
     )
 
   return (
     <div className="space-y-8">
       <PageHeader title={greeting()} description={`${formatFullDate(today())} · ${items.length ? `有 ${items.length} 件事需要留意` : '近期没有待办'}`} />
-      <div className="space-y-3 empty:hidden">
-        <SharedSummary />
-      </div>
+      <SharedSummary />
       {hasCards && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           <Outstanding />
@@ -224,10 +214,10 @@ export function OverviewPage() {
               icon={ShoppingBag}
               label="本月消费"
               value={monthly.length ? (spent.foreign ? '≈ ' : '') + money(spent.total, wallet.homeCurrency, { trim: true }) : '—'}
-              hint={monthly.length ? `${monthly.length} 笔` : '还没有记录'}
+              hint={monthly.length ? `${monthly.length} 笔` : '本月还没有记录'}
               to="/expenses"
             />
-            <Stat icon={Gift} label="可用额度" value={`${usable.length} 项`} hint={goals.length ? `${goals.length} 个任务进行中` : '暂无进行中的任务'} to="/perks" />
+            <Stat icon={Gift} label="可用额度" value={`${usable} 项`} hint={running ? `${running} 个任务进行中` : '暂无进行中的任务'} to="/perks" />
           </div>
         </div>
       )}
@@ -241,6 +231,7 @@ export function OverviewPage() {
                 一切就绪，近期没有需要处理的事项
               </div>
             )}
+            {items.length > 8 && <p className="px-4 py-3 text-xs text-muted-foreground">另有 {items.length - 8} 件日期更晚的事项，前面的处理完后会显示在这里</p>}
           </Panel>
         </Section>
         {hasCards && (
@@ -248,7 +239,7 @@ export function OverviewPage() {
             title="我的信用卡"
             action={
               <Button variant="ghost" size="sm" render={<Link to="/cards" />}>
-                全部 <ArrowRight />
+                全部信用卡 <ArrowRight />
               </Button>
             }
           >
@@ -275,7 +266,7 @@ export function OverviewPage() {
           description="按保号紧急程度排序"
           action={
             <Button variant="ghost" size="sm" render={<Link to="/sims" />}>
-              全部 <ArrowRight />
+              全部手机卡 <ArrowRight />
             </Button>
           }
         >

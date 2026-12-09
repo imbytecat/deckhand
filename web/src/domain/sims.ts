@@ -1,9 +1,8 @@
-import { daysUntil, formatShort, isISODate, shiftDays, shiftMonths, today, type ISODate } from '@/lib/dates'
+import { daysUntil, formatShort, indexFrom, isISODate, nthDate, shiftDays, today, type ISODate, type Step } from '@/lib/dates'
 import { money } from '@/lib/money'
-import type { Keep, KeepKind, Sim, SimLog, SimLogKind, Wallet } from './model'
+import { expenseFrom, newestFirst, type Booking, type Expense, type Keep, type KeepKind, type Sim, type SimLog, type SimLogKind, type Wallet } from './model'
 import type { Status } from './perks'
 
-type Schedule = Pick<Keep, 'every' | 'unit'>
 type Countable = Keep['counts'][number]
 
 const keepKindName: Record<KeepKind, string> = { none: '无需保号', cycle: '周期扣费', use: '定期使用', validity: '有效期' }
@@ -30,14 +29,11 @@ export const carriers = [
 
 export const simLabel = (sim: Pick<Sim, 'carrier' | 'name'>) => [sim.carrier, sim.name].filter(Boolean).join(' ')
 
-/** Entries newest first; of those on one day, the one recorded last comes first. */
-export const newestFirst = (logs: SimLog[]) => logs.toReversed().sort((a, b) => b.date.localeCompare(a.date))
-
 /** `5 GB`, `500 MB`; '' when the plan has no data. */
 export const dataText = (mb: number) => (!mb ? '' : mb >= 1024 ? `${+(mb / 1024).toFixed(1)} GB` : `${mb} MB`)
 
 /** `每月` `每年` `每 30 天` `每 6 个月` */
-function everyText({ every, unit }: Schedule) {
+function everyText({ every, unit }: Step) {
   if (unit === 'day') return `每 ${every} 天`
   return every === 1 ? '每月' : every === 12 ? '每年' : `每 ${every} 个月`
 }
@@ -46,22 +42,18 @@ const either = (words: string[]) => (words.length < 2 ? words.join('') : words.s
 
 /** One line describing the rule, e.g. `每 30 天扣 $3 · 从余额扣 · 宽限 30 天`. */
 export function keepText(keep: Keep, currency: string) {
-  const grace = keep.grace ? ` · 宽限 ${keep.grace} 天` : ''
+  const grace = keep.grace ? ` · 宽限期 ${keep.grace} 天` : ''
   switch (keep.kind) {
     case 'none':
       return keepKindName.none
     case 'cycle':
-      return `${everyText(keep)}扣 ${money(keep.fee, currency, { trim: true })} · ${keep.cardId ? '自动扣卡' : '从余额扣'}${grace}`
+      return `${everyText(keep)}扣 ${money(keep.fee, currency, { trim: true })} · ${keep.cardId ? '信用卡自动扣' : '从余额扣'}${grace}`
     case 'use':
       return `${everyText(keep)}内至少${either(keep.counts.map((c) => verb[c]))}一次${grace}`
     case 'validity':
       return `有效期制${keep.extend ? ` · 每次充值延长 ${keep.extend} 天` : ''}${grace}`
   }
 }
-
-const step = (from: ISODate, n: number, unit: Keep['unit']) => (unit === 'month' ? shiftMonths(from, n) : shiftDays(from, n))
-/** The k-th date of a schedule repeating from `anchor`; k may be negative. Month ends stay on month ends. */
-const nth = (anchor: ISODate, k: number, s: Schedule) => step(anchor, k * s.every, s.unit)
 
 /** Whether a rule has everything its dates are computed from; drafts in a form may not yet. */
 function complete(keep: Keep) {
@@ -70,19 +62,7 @@ function complete(keep: Keep) {
   return keep.every >= 1 && isISODate(keep.since) && (keep.kind === 'use' ? keep.counts.length > 0 : keep.fee > 0)
 }
 
-/** The index of the first schedule date on or after `date` (`strict`: after it). */
-function firstFrom(anchor: ISODate, s: Schedule, date: ISODate, strict: boolean) {
-  const [ay, am] = anchor.split('-').map(Number)
-  const [y, m] = date.split('-').map(Number)
-  const span = s.unit === 'month' ? (y - ay) * 12 + (m - am) : daysUntil(date, anchor)
-  const early = (d: ISODate) => (strict ? d <= date : d < date)
-  let k = Math.floor(span / s.every)
-  while (early(nth(anchor, k, s))) k++
-  while (!early(nth(anchor, k - 1, s))) k--
-  return k
-}
-
-export type Balance = {
+export type SimBalance = {
   /** Minor units in the SIM's currency; null until a top-up or a balance reading. */
   amount: number | null
   /** Spending ran past the tracked balance; a fresh reading settles it. */
@@ -94,7 +74,7 @@ export type Balance = {
 }
 
 /** Replays the log up to `on`, taking a cycle fee from the balance on each charge date. */
-export function ledger(sim: Sim, on: ISODate = today()): Balance {
+export function simLedger(sim: Sim, on: ISODate = today()): SimBalance {
   const { keep } = sim
   const charging = keep.kind === 'cycle' && !keep.cardId && complete(keep)
   let anchor = keep.since
@@ -106,7 +86,7 @@ export function ledger(sim: Sim, on: ISODate = today()): Balance {
   // Takes the fee on every charge date before `until` (or on it, when `inclusive`) until the balance runs short.
   const charge = (until: ISODate, inclusive: boolean) => {
     if (!charging || amount === null || unpaid) return
-    for (let d = nth(anchor, k, keep); inclusive ? d <= until : d < until; d = nth(anchor, ++k, keep)) {
+    for (let d = nthDate(anchor, k, keep); inclusive ? d <= until : d < until; d = nthDate(anchor, ++k, keep)) {
       if (amount < keep.fee) {
         unpaid = d
         return
@@ -131,12 +111,12 @@ export function ledger(sim: Sim, on: ISODate = today()): Balance {
     charge(l.date, l.kind !== 'topup')
     if (l.kind === 'topup') {
       // The balance becomes known with the first top-up; that day's charge comes out of it.
-      if (amount === null && charging) k = firstFrom(anchor, keep, l.date, false)
+      if (amount === null && charging) k = indexFrom(anchor, keep, l.date, false)
       amount = (amount ?? 0) + l.amount
       settle(l.date)
     } else if (l.kind === 'balance') {
       // A reading is what was left at the end of the day, after any charge.
-      if (amount === null && charging) k = firstFrom(anchor, keep, l.date, true)
+      if (amount === null && charging) k = indexFrom(anchor, keep, l.date, true)
       amount = l.amount
       uncertain = false
       if (unpaid && amount >= keep.fee) {
@@ -151,11 +131,11 @@ export function ledger(sim: Sim, on: ISODate = today()): Balance {
   }
   charge(on, true)
 
-  let upcoming: Balance['upcoming'] = null
+  let upcoming: SimBalance['upcoming'] = null
   if (charging && !unpaid) {
-    const base = amount === null ? firstFrom(anchor, keep, on, false) : k
+    const base = amount === null ? indexFrom(anchor, keep, on, false) : k
     const from = anchor
-    upcoming = (n) => nth(from, base + n, keep)
+    upcoming = (n) => nthDate(from, base + n, keep)
   }
   return { amount, uncertain, unpaid, upcoming }
 }
@@ -197,12 +177,12 @@ export type KeepState = {
   next: ISODate | null
   /** cycle from the balance: how many more charges the balance covers. */
   covered: number | null
-  balance: Balance
+  balance: SimBalance
 }
 
 export function keepState(sim: Sim, on: ISODate = today()): KeepState {
   const { keep } = sim
-  const balance = ledger(sim, on)
+  const balance = simLedger(sim, on)
   const none = { deadline: null, lost: null, days: null, next: null, covered: null, balance }
   if (sim.closed && sim.closed <= on) return { ...none, phase: 'closed' }
   if (!complete(keep)) return { ...none, phase: 'none' }
@@ -214,7 +194,7 @@ export function keepState(sim: Sim, on: ISODate = today()): KeepState {
     case 'none':
       return { ...none, phase: 'none' }
     case 'cycle':
-      if (keep.cardId) return { ...none, phase: 'auto', next: nth(keep.since, firstFrom(keep.since, keep, on, false), keep) }
+      if (keep.cardId) return { ...none, phase: 'auto', next: nthDate(keep.since, indexFrom(keep.since, keep, on, false), keep) }
       if (balance.unpaid) {
         deadline = balance.unpaid
         break
@@ -227,7 +207,7 @@ export function keepState(sim: Sim, on: ISODate = today()): KeepState {
     case 'use': {
       const counted = keep.counts as SimLogKind[]
       const last = sim.logs.reduce((d, l) => (l.date <= on && counted.includes(l.kind) && l.date > d ? l.date : d), keep.since)
-      deadline = step(last, keep.every, keep.unit)
+      deadline = nthDate(last, 1, keep)
       break
     }
     case 'validity':
@@ -261,6 +241,9 @@ export function keepStatus(s: KeepState): Status {
   }
 }
 
+/** What keeps the number by its deadline: a top-up, or one of the entries the rule counts as use. */
+export const keepDeed = (keep: Keep) => (keep.kind === 'use' ? either(keep.counts.map((c) => action[c])) : '充值')
+
 /** What to do next, in one line. */
 export function keepAdvice(sim: Sim, s: KeepState, on: ISODate = today()): string {
   const { keep } = sim
@@ -278,8 +261,8 @@ export function keepAdvice(sim: Sim, s: KeepState, on: ISODate = today()): strin
       return '已过宽限期，号码可能已被回收，确认后标记停用'
     case 'ok':
     case 'due':
-      if (keep.kind === 'cycle') return `${when(s.days!)}扣 ${money(keep.fee, sim.currency, { trim: true })} 时余额不足`
-      if (keep.kind === 'use') return `${when(s.days!)}到期，${either(keep.counts.map((c) => action[c]))}即可续上`
+      if (keep.kind === 'cycle') return `${when(s.days!)}扣 ${money(keep.fee, sim.currency, { trim: true })} 时余额不足，请先充值`
+      if (keep.kind === 'use') return `${when(s.days!)}到期，${keepDeed(keep)}即可续上`
       return s.days ? `有效期还剩 ${s.days} 天` : '有效期今天到期'
     default:
       return ''
@@ -298,7 +281,7 @@ export const urgent = (s: KeepState) => s.phase === 'grace' || (s.phase === 'due
 const urgency: Record<KeepPhase, number> = { grace: 0, due: 1, lost: 2, unknown: 3, ok: 4, auto: 5, none: 6, closed: 7 }
 
 /** Numbers that need attention first, then by deadline. */
-export function byUrgency(sims: Sim[], on: ISODate = today()) {
+export function simsByUrgency(sims: Sim[], on: ISODate = today()) {
   return sims
     .map((sim) => ({ sim, state: keepState(sim, on) }))
     .sort((a, b) => urgency[a.state.phase] - urgency[b.state.phase] || (a.state.deadline ?? '~').localeCompare(b.state.deadline ?? '~'))
@@ -326,7 +309,7 @@ export function yearCost(sims: Sim[], on: ISODate = today()) {
     if (keep.kind !== 'cycle' || !keep.cardId || !complete(keep)) continue
     const start = keep.since > from ? keep.since : shiftDays(from, 1)
     const end = s.closed && s.closed < on ? s.closed : on
-    for (let k = firstFrom(keep.since, keep, start, false), d = nth(keep.since, k, keep); d <= end; d = nth(keep.since, ++k, keep)) add(s.currency, keep.fee)
+    for (let k = indexFrom(keep.since, keep, start, false), d = nthDate(keep.since, k, keep); d <= end; d = nthDate(keep.since, ++k, keep)) add(s.currency, keep.fee)
   }
   return totals
 }
@@ -343,4 +326,24 @@ export function simPayment(w: Wallet, expenseId: string) {
     payments.set(w, paid)
   }
   return paid.get(expenseId)
+}
+
+/**
+ * The card expense behind a SIM entry. It is named after the entry, unless it was renamed on its own;
+ * shares already charged on it stay within the new billed amount.
+ */
+export function simLogExpense(
+  sim: Sim,
+  entry: Pick<SimLog, 'kind' | 'name' | 'date'>,
+  prev: { log?: SimLog; expense?: Expense },
+  charge: Pick<Expense, 'cardId' | 'to' | 'original'> & { booking: Booking },
+): Expense {
+  const auto = (e: Pick<SimLog, 'kind' | 'name'>) => `${simLabel(sim)} ${e.kind === 'plan' ? e.name : logKindName[e.kind]}`.slice(0, 120)
+  const { log, expense } = prev
+  const renamed = expense && log && expense.name !== auto(log)
+  return expenseFrom(expense, {
+    cardId: charge.cardId, to: charge.to, original: charge.original, booking: charge.booking, date: entry.date, from: sim.currency,
+    name: renamed ? expense.name : auto(entry),
+    shares: expense?.shares?.map((s) => ({ ...s, amount: Math.min(s.amount, charge.booking.settled) })),
+  })
 }

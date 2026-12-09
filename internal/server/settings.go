@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"deckhand/internal/mail"
 )
@@ -135,36 +136,43 @@ func (s server) updateSettings(w http.ResponseWriter, r *http.Request, _ account
 	if in.SiteURL != "" {
 		u, err := url.Parse(in.SiteURL)
 		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || len(in.SiteURL) > 300 {
-			fail(w, 400, "站点地址须为 http(s) 网址，例如 https://cards.example.com")
+			fail(w, 400, "「站点地址」要以 http:// 或 https:// 开头，不能带 ? 或 # 后面的内容，最多 300 个字符，例如 https://cards.example.com")
 			return
 		}
 	}
-	if (m.From != "" && !validAddress(m.From)) || len(m.FromName) > 60 || len(m.SMTPHost) > 255 || len(m.SMTPUser) > 255 || len(m.SMTPPassword) > 1024 || len(m.CFToken) > 512 {
-		fail(w, 400, "请检查发件地址和服务器信息")
+	switch {
+	case m.From != "" && !validAddress(m.From):
+		fail(w, 400, "「发件地址」不是有效邮箱，请填写如 noreply@example.com 的地址")
+		return
+	case utf8.RuneCountInString(m.FromName) > 60:
+		fail(w, 400, "「发件人名称」最多 60 个字")
+		return
+	case len(m.SMTPHost) > 255 || len(m.SMTPUser) > 255 || len(m.SMTPPassword) > 1024 || len(m.CFToken) > 512:
+		fail(w, 400, "服务器、用户名、密码或 API Token 太长，请检查是否粘贴了多余内容")
 		return
 	}
 	switch m.Provider {
 	case "":
 	case "smtp":
 		if m.SMTPHost == "" || m.SMTPPort < 1 || m.SMTPPort > 65535 || (m.SMTPSecurity != "tls" && m.SMTPSecurity != "starttls" && m.SMTPSecurity != "none") {
-			fail(w, 400, "请填写 SMTP 服务器、端口和加密方式")
+			fail(w, 400, "请填写「SMTP 服务器」、「端口」（1–65535）并选择「加密方式」")
 			return
 		}
 		if m.SMTPSecurity == "none" && m.SMTPUser != "" {
-			fail(w, 400, "不加密的连接不能发送密码，请改用 SSL/TLS 或 STARTTLS，或清空用户名")
+			fail(w, 400, "「加密方式」选了不加密时不能发送密码，请改用 SSL/TLS 或 STARTTLS，或清空「用户名」")
 			return
 		}
 	case "cloudflare":
 		if !cfAccountPattern.MatchString(m.CFAccount) || m.CFToken == "" {
-			fail(w, 400, "请填写 Cloudflare 账户 ID（32 位）和 API Token")
+			fail(w, 400, "请填写 Cloudflare 的「账户 ID」（32 位字母和数字）和「API Token」")
 			return
 		}
 	default:
-		fail(w, 400, "不支持的邮件服务")
+		fail(w, 400, "发信方式只能选 SMTP 或 Cloudflare")
 		return
 	}
 	if m.Provider != "" && (m.From == "" || in.SiteURL == "") {
-		fail(w, 400, "启用邮件需要发件地址和站点地址（邮件里的链接会指向站点地址）")
+		fail(w, 400, "启用邮件需要先填写「发件地址」，并在「站点」里设置站点地址（邮件里的链接会指向站点地址）")
 		return
 	}
 	if err = s.saveSettings(in); err != nil {
@@ -178,10 +186,10 @@ func (s server) updateSettings(w http.ResponseWriter, r *http.Request, _ account
 func (s server) testMail(w http.ResponseWriter, r *http.Request, a account) {
 	if err := s.send(r.Context(), mail.TestEmail(a.Email)); err != nil {
 		if errors.Is(err, errMailOff) {
-			fail(w, 400, "请先保存完整的邮件设置")
+			fail(w, 400, "邮件还没有设置好，请先填完并保存邮件设置，再发测试邮件")
 			return
 		}
-		fail(w, 502, "发送失败："+err.Error())
+		fail(w, 502, "测试邮件发送失败，请检查邮件设置。服务商返回："+err.Error())
 		return
 	}
 	reply(w, 200, struct{}{})

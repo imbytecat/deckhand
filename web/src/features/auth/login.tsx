@@ -1,30 +1,25 @@
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { ArrowLeft, MailCheck } from 'lucide-react'
 import { z } from 'zod'
-import { CardFace } from '@/components/card-face'
-import { Logo } from '@/components/logo'
 import { Button } from '@/components/ui/button'
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useAuth, usePasswordReset, usePublicConfig } from '@/lib/api'
+import { passwordSchema } from '@/lib/password'
+import { AuthFrame } from './frame'
 
 const schema = z.object({
-  email: z.email('请输入有效的邮箱'),
-  password: z.string().min(8, '至少 8 个字符').max(72, '最多 72 个字符'),
+  email: z.email('邮箱格式不对，请输入类似 you@example.com 的地址'),
+  password: passwordSchema,
 })
-
-const showcase = [
-  { bank: '招商银行', name: '经典白金卡', network: 'Visa', last4: '6021', theme: 'midnight', image: '', currencies: ['CNY', 'USD'] },
-  { bank: 'HSBC', name: 'Pulse 银联双币', network: 'UnionPay', last4: '3388', theme: 'burgundy', image: '', currencies: ['HKD', 'CNY'] },
-  { bank: 'Chase', name: 'Sapphire Reserve', network: 'Visa', last4: '4410', theme: 'titanium', image: '', currencies: ['USD'] },
-] as const
 
 function ForgotForm({ email: initial, onBack }: { email: string; onBack: () => void }) {
   const config = usePublicConfig()
+  const mail = config.data?.mail
   const { forgot } = usePasswordReset()
   const [email, setEmail] = useState(initial)
   const valid = z.email().safeParse(email.trim()).success
@@ -32,11 +27,11 @@ function ForgotForm({ email: initial, onBack }: { email: string; onBack: () => v
     <div className="w-full max-w-sm space-y-6">
       <div className="space-y-1.5">
         <h1 className="text-2xl font-semibold tracking-tight">找回密码</h1>
-        <p className="text-sm text-muted-foreground">{config.data?.mail === false ? '这个站点还没有配置邮件。' : '我们会把重置链接发到你的邮箱。'}</p>
+        <p className="text-sm text-muted-foreground">{mail ? '我们会把重置链接发到你的邮箱。' : '这个站点还没有配置发邮件。'}</p>
       </div>
       {config.isPending ? (
         <Spinner className="text-muted-foreground" />
-      ) : !config.data?.mail ? (
+      ) : !mail ? (
         <div className="space-y-3 rounded-2xl bg-muted/60 p-4 text-sm leading-relaxed text-muted-foreground">
           <p>请联系管理员，在管理后台为你生成重置链接，打开链接设置新密码。</p>
           <p>
@@ -96,7 +91,7 @@ export function SignInForm({ onForgot, setup, invite }: { onForgot?: (email: str
         <div className="space-y-1.5">
           <h1 className="text-2xl font-semibold tracking-tight">{setup ? '创建管理员账户' : mode === 'login' ? '欢迎回来' : '创建账户'}</h1>
           <p className="text-sm text-muted-foreground">
-            {setup ? '这是这个站点的第一个账户，会成为管理员。之后可以在管理后台添加其他人。' : '管理信用卡和手机卡：账单、年费、权益和保号。'}
+            {setup ? '这是这个站点的第一个账户，会成为管理员。之后可以在管理后台添加其他人。' : '集中管理信用卡和手机卡：账单、年费、权益和手机卡保号。'}
           </p>
         </div>
       )}
@@ -145,38 +140,9 @@ export function SignInForm({ onForgot, setup, invite }: { onForgot?: (email: str
         {setup ? '创建并登录' : mode === 'login' ? '登录' : '注册并登录'}
       </Button>
       {!setup && !canRegister && config.data && (
-        <p className="text-center text-xs text-muted-foreground">没有账户？请向管理员索取，或打开收到的分账邀请链接。</p>
+        <p className="text-center text-xs text-muted-foreground">没有账户？请向管理员申请，或打开别人发给你的分账邀请链接。</p>
       )}
     </form>
-  )
-}
-
-/** Sign-in page and the frame shared by the password reset page. */
-export function AuthFrame({ children }: { children: ReactNode }) {
-  return (
-    <main className="grid min-h-svh lg:grid-cols-[1fr_1.1fr]">
-      <section className="flex flex-col p-6 md:p-10">
-        <Logo />
-        <div className="flex flex-1 items-center justify-center py-10">{children}</div>
-        <p className="text-xs text-muted-foreground">数据保存在你自己部署的服务器上。</p>
-      </section>
-      <section className="relative hidden overflow-hidden bg-zinc-950 lg:block">
-        <div className="absolute inset-0 bg-[radial-gradient(60%_50%_at_70%_30%,oklch(0.45_0.12_270/0.45),transparent),radial-gradient(50%_40%_at_20%_80%,oklch(0.5_0.1_20/0.35),transparent)]" />
-        <div className="relative flex h-full flex-col justify-center gap-10 px-16">
-          <div className="relative h-[400px]">
-            {showcase.map((c, i) => (
-              <div key={c.last4} className="absolute w-[360px]" style={{ left: 40 + i * 70, top: 20 + i * 64, rotate: `${-8 + i * 6}deg` }}>
-                <CardFace card={{ ...c, currencies: [...c.currencies] }} className="shadow-2xl" />
-              </div>
-            ))}
-          </div>
-          <div className="max-w-md space-y-3 text-zinc-100">
-            <h2 className="text-3xl font-semibold tracking-tight">一张卡的价值，不止于额度。</h2>
-            <p className="text-zinc-400">记录每笔消费，自动统计年费刷免进度；贵宾厅、延误险、返现额度用了多少、何时清零，一眼看清。</p>
-          </div>
-        </div>
-      </section>
-    </main>
   )
 }
 

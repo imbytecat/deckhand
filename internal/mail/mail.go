@@ -38,7 +38,7 @@ func Send(ctx context.Context, cfg Settings, m Message) error {
 	if cfg.Provider == "smtp" {
 		return sendSMTP(ctx, cfg, m)
 	}
-	return sendCloudflare(ctx, cfg, m)
+	return sendCloudflare(ctx, cloudflareAPI, cfg, m)
 }
 
 func (m Settings) sender() string {
@@ -82,18 +82,17 @@ func sendSMTP(ctx context.Context, cfg Settings, m Message) error {
 	return client.DialAndSendWithContext(ctx, msg)
 }
 
-// cloudflareAPI is a variable so tests can point it at a local server.
-var cloudflareAPI = "https://api.cloudflare.com/client/v4"
+const cloudflareAPI = "https://api.cloudflare.com/client/v4"
 
-// sendCloudflare uses the Cloudflare Email Service REST API over HTTPS, which also works
+// sendCloudflare uses the Cloudflare Email Service REST API at api over HTTPS, which also works
 // on hosts that block outbound SMTP. The sending domain must be onboarded in Cloudflare.
-func sendCloudflare(ctx context.Context, cfg Settings, m Message) error {
+func sendCloudflare(ctx context.Context, api string, cfg Settings, m Message) error {
 	payload := map[string]any{"from": map[string]string{"address": cfg.From, "name": cfg.sender()}, "to": []string{m.To}, "subject": m.Subject, "text": m.Text}
 	if m.HTML != "" {
 		payload["html"] = m.HTML
 	}
 	body, _ := json.Marshal(payload)
-	req, err := http.NewRequestWithContext(ctx, "POST", cloudflareAPI+"/accounts/"+url.PathEscape(cfg.CFAccount)+"/email/sending/send", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, "POST", api+"/accounts/"+url.PathEscape(cfg.CFAccount)+"/email/sending/send", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -120,7 +119,7 @@ func sendCloudflare(ctx context.Context, cfg Settings, m Message) error {
 	_ = json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&out)
 	if res.StatusCode/100 == 2 && out.Success {
 		if out.Result != nil && len(out.Result.Bounced)+len(out.Result.Suppressed) > 0 {
-			return fmt.Errorf("cloudflare: 收件地址 %s 被退回或在抑制列表中", m.To)
+			return fmt.Errorf("没有投递到 %s：这个地址被退回过，或在 Cloudflare 的抑制名单里，请换一个邮箱，或到 Cloudflare 里把它移出名单", m.To)
 		}
 		return nil
 	}
@@ -131,5 +130,5 @@ func sendCloudflare(ctx context.Context, cfg Settings, m Message) error {
 	for _, e := range out.Errors {
 		reasons = append(reasons, fmt.Sprintf("%d %s", e.Code, e.Message))
 	}
-	return fmt.Errorf("cloudflare: %s", strings.Join(reasons, "; "))
+	return fmt.Errorf("发信请求被 Cloudflare 拒绝（%s），请检查「账户 ID」「API Token」和发信域名", strings.Join(reasons, "; "))
 }

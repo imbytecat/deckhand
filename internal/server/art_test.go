@@ -4,13 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"image"
 	"image/png"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -83,25 +81,25 @@ func TestArtRoutes(t *testing.T) {
 	}
 	defer db.Close()
 	art := &fakeArt{}
-	srv := httptest.NewServer(server{db: db, art: art}.handler())
-	defer srv.Close()
+	srv := imageServer(t, server{db: db, art: art})
 
 	jar, _ := cookiejar.New(nil)
 	user := &http.Client{Jar: jar}
-	get := func(c *http.Client, path string, want int) (*http.Response, string) {
+	call := func(c *http.Client, method, path string, want int) (*http.Response, string) {
 		t.Helper()
-		res, err := c.Get(srv.URL + path)
+		req, _ := http.NewRequest(method, srv.URL+path, nil)
+		res, err := c.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer res.Body.Close()
 		raw, _ := io.ReadAll(res.Body)
 		if res.StatusCode != want {
-			t.Fatalf("GET %s: %d, want %d: %s", path, res.StatusCode, want, raw)
+			t.Fatalf("%s %s: %d, want %d: %s", method, path, res.StatusCode, want, raw)
 		}
 		return res, string(raw)
 	}
-	if _, body := get(http.DefaultClient, "/api/art?q=chase", 401); !strings.Contains(body, "请登录") {
+	if _, body := call(http.DefaultClient, "GET", "/api/art?q=chase", 401); !strings.Contains(body, "登录") {
 		t.Fatalf("signed out: %s", body)
 	}
 	res, err := user.Post(srv.URL+"/api/register", "application/json", strings.NewReader(`{"email":"art@example.test","password":"a-long-password"}`))
@@ -111,7 +109,7 @@ func TestArtRoutes(t *testing.T) {
 	res.Body.Close()
 
 	// Results carry the gallery's answers, never a path that would take the browser there.
-	_, body := get(user, "/api/art?q=chase", 200)
+	_, body := call(user, "GET", "/api/art?q=chase", 200)
 	var hits []cardart.Hit
 	if err = json.Unmarshal([]byte(body), &hits); err != nil || len(hits) != 1 || hits[0].Title != "Chase Sapphire" {
 		t.Fatalf("search: %s %v", body, err)
@@ -119,97 +117,36 @@ func TestArtRoutes(t *testing.T) {
 	if strings.Contains(body, "cardart.cc") {
 		t.Fatalf("search leaked the gallery address: %s", body)
 	}
-	if _, body = get(user, "/api/art?q=nothing", 200); strings.TrimSpace(body) != "[]" {
+	if _, body = call(user, "GET", "/api/art?q=nothing", 200); strings.TrimSpace(body) != "[]" {
 		t.Fatalf("empty search: %s", body)
 	}
-	res, _ = get(user, "/api/art/AbC1234567/v1/preview", 200)
+	res, _ = call(user, "GET", "/api/art/AbC1234567/v1/preview", 200)
 	if res.Header.Get("Content-Type") != "image/webp" {
 		t.Fatalf("preview type: %s", res.Header.Get("Content-Type"))
 	}
 
-	// The picture is downloaded once and kept with the account; later requests never ask again.
-	res, body = get(user, "/api/art/AbC1234567/v1/card.png", 200)
-	if res.Header.Get("Content-Type") != "image/png" || body != string(picture) || art.hits.Load() != 1 {
-		t.Fatalf("picture: %q %s %d", body, res.Header.Get("Content-Type"), art.hits.Load())
+	// Picking a design stores the face cut from it and answers with the path the card keeps.
+	_, body = call(user, "POST", "/api/art/AbC1234567/v1", 200)
+	var picked struct{ Image string }
+	if err = json.Unmarshal([]byte(body), &picked); err != nil || !imagePathOK(picked.Image) {
+		t.Fatalf("pick: %s %v", body, err)
 	}
+	if res, _ = call(user, "GET", picked.Image, 200); res.Header.Get("Content-Type") != "image/webp" {
+		t.Fatalf("picked face: %s", res.Header.Get("Content-Type"))
+	}
+	// Picking it again stores nothing new: the face is the same file.
+	if _, again := call(user, "POST", "/api/art/AbC1234567/v1", 200); again != body {
+		t.Fatalf("second pick: %s", again)
+	}
+	call(user, "POST", "/api/art/AbC1234567/v2", 404)
+
+	// With the gallery down, faces already picked are still served.
 	art.down = true
-	if _, body = get(user, "/api/art/AbC1234567/v1/card.png", 200); body != string(picture) || art.hits.Load() != 1 {
-		t.Fatalf("saved picture with the gallery down: %q", body)
+	call(user, "GET", picked.Image, 200)
+	if _, body = call(user, "POST", "/api/art/AbC1234567/v1", 502); !strings.Contains(body, "连不上") {
+		t.Fatalf("pick with the gallery down: %s", body)
 	}
-	get(user, "/api/art/AbC1234567/v2/card.png", 502)
-	if _, body = get(user, "/api/art?q=zzz", 502); !strings.Contains(body, "暂时无法访问") {
+	if _, body = call(user, "GET", "/api/art?q=zzz", 502); !strings.Contains(body, "连不上") {
 		t.Fatalf("search with the gallery down: %s", body)
-	}
-
-	// A second account starts without the first one's pictures. Registration is closed after the
-	// first account, so the administrator creates it and its one-time link sets the password.
-	art.down = false
-	created := &struct{ Path string }{}
-	res, err = user.Post(srv.URL+"/api/admin/users", "application/json", strings.NewReader(`{"email":"other@example.test"}`))
-	if err != nil || res.StatusCode != 200 {
-		t.Fatalf("create user: %v %d", err, res.StatusCode)
-	}
-	if err = json.NewDecoder(res.Body).Decode(created); err != nil || created.Path == "" {
-		t.Fatalf("one-time link: %v %+v", err, created)
-	}
-	res.Body.Close()
-	token := strings.TrimPrefix(created.Path, "/reset/")
-	jar2, _ := cookiejar.New(nil)
-	other := &http.Client{Jar: jar2}
-	res, err = other.Post(srv.URL+"/api/password/reset", "application/json", strings.NewReader(`{"token":"`+token+`","password":"a-long-password"}`))
-	if err != nil || res.StatusCode != 200 {
-		t.Fatalf("second account: %v %d", err, res.StatusCode)
-	}
-	res.Body.Close()
-	if art.hits.Load() != 1 {
-		t.Fatalf("the first account's picture was fetched %d times", art.hits.Load())
-	}
-	get(other, "/api/art/AbC1234567/v1/card.png", 200)
-	if art.hits.Load() != 2 {
-		t.Fatalf("the second account should fetch its own copy, got %d", art.hits.Load())
-	}
-}
-
-func TestSavedArtIsBounded(t *testing.T) {
-	db, err := store.Open(filepath.Join(t.TempDir(), "bounded.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	s := server{db: db}
-	for _, id := range []int{1, 2} {
-		if _, err = db.Exec("INSERT INTO accounts(id, email, password) VALUES(?, ?, x'00')", id, fmt.Sprintf("art%d@example.test", id)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err = s.saveArt(1, "a/v1", make([]byte, 8)); err != nil {
-		t.Fatal(err)
-	}
-	if body, ok := s.savedArt(1, "a/v1"); !ok || len(body) != 8 {
-		t.Fatalf("saved art: %d %v", len(body), ok)
-	}
-	// Pictures are scoped by account.
-	if _, ok := s.savedArt(2, "a/v1"); ok {
-		t.Fatal("another account sees the picture")
-	}
-	// A picture larger than the whole budget is not kept, and the request is not failed for it.
-	if err = s.saveArt(1, "b/v1", make([]byte, maxArtBytes+1)); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := s.savedArt(1, "b/v1"); ok {
-		t.Fatal("oversized picture kept")
-	}
-	// At the piece limit, the oldest designs make room for new ones.
-	for i := range maxArtPieces {
-		if err = s.saveArt(1, "many/"+strings.Repeat("a", 1)+string(rune('a'+i%26))+string(rune('a'+i/26))+"/v1", []byte{1}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var held int
-	if err = db.QueryRow("SELECT COUNT(*) FROM card_art WHERE user_id=1").Scan(&held); err != nil || held > maxArtPieces {
-		t.Fatalf("held %d pieces: %v", held, err)
-	}
-	if _, ok := s.savedArt(1, "a/v1"); ok {
-		t.Fatal("the oldest picture was not dropped")
 	}
 }

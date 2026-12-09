@@ -35,11 +35,11 @@ var ErrUnavailable = errors.New("no reference rates")
 // RefreshAfter is how long today's stored quotes stay current before the next request refreshes them.
 const RefreshAfter = 6 * time.Hour
 
-// service is the rates API. It is a variable so tests can point it at their own server.
-var service = "https://api.frankfurter.dev/v2/rates"
+// service is the rates API.
+const service = "https://api.frankfurter.dev/v2/rates"
 
 // fetch returns the quotes of a base for a date, as the rates service publishes them.
-var fetch = func(ctx context.Context, base, date string) (map[string]Quote, error) {
+func fetch(ctx context.Context, base, date string) (map[string]Quote, error) {
 	params := url.Values{"base": {base}, "date": {date}}
 	req, err := http.NewRequestWithContext(ctx, "GET", service+"?"+params.Encode(), nil)
 	if err != nil {
@@ -70,15 +70,17 @@ var fetch = func(ctx context.Context, base, date string) (map[string]Quote, erro
 // Rates answers rate requests from the database, asking the rates service only for what is missing
 // or stale. A service failure falls back to what is stored.
 type Rates struct {
-	db  *sql.DB
-	now func() time.Time
+	db *sql.DB
+	// now and fetch are the clock and the rates service; tests replace both.
+	now   func() time.Time
+	fetch func(ctx context.Context, base, date string) (map[string]Quote, error)
 }
 
 // New returns a store backed by db.
-func New(db *sql.DB) *Rates { return &Rates{db: db, now: time.Now} }
+func New(db *sql.DB) *Rates { return &Rates{db: db, now: time.Now, fetch: fetch} }
 
-// Select returns the stored quotes of a base and date.
-func (r *Rates) Select(ctx context.Context, base, date string) (map[string]Quote, error) {
+// stored returns the stored quotes of a base and date.
+func (r *Rates) stored(ctx context.Context, base, date string) (map[string]Quote, error) {
 	rows, err := r.db.QueryContext(ctx, "SELECT quote, quoted, rate FROM fx_rates WHERE base=? AND date=?", base, date)
 	if err != nil {
 		return nil, err
@@ -150,7 +152,7 @@ func (r *Rates) For(ctx context.Context, base, date string) (map[string]Quote, e
 	if asked > today {
 		asked = today
 	}
-	stored, err := r.Select(ctx, base, asked)
+	stored, err := r.stored(ctx, base, asked)
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +163,7 @@ func (r *Rates) For(ctx context.Context, base, date string) (map[string]Quote, e
 	if len(stored) > 0 && current {
 		return stored, nil
 	}
-	quotes, err := fetch(ctx, base, asked)
+	quotes, err := r.fetch(ctx, base, asked)
 	if err == nil {
 		err = r.save(ctx, base, asked, quotes)
 	}
@@ -188,7 +190,7 @@ func (r *Rates) RunOnce(ctx context.Context) int {
 		if at, err := r.asked(ctx, base, today); err == nil && !at.IsZero() && r.now().Sub(at) < RefreshAfter {
 			continue
 		}
-		quotes, err := fetch(ctx, base, today)
+		quotes, err := r.fetch(ctx, base, today)
 		if err == nil {
 			err = r.save(ctx, base, today, quotes)
 		}

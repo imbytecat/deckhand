@@ -41,7 +41,7 @@ func (s server) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(input.Next) < 8 || len(input.Next) > 72 {
-		fail(w, 400, "新密码须为 8 至 72 字节")
+		fail(w, 400, "新"+passwordRule)
 		return
 	}
 	if !s.checkPassword(w, a, input.Current) {
@@ -61,7 +61,8 @@ func (s server) changePassword(w http.ResponseWriter, r *http.Request) {
 	reply(w, 200, struct{}{})
 }
 
-// deleteAccount removes the account; its wallet, sessions, API keys and split links cascade.
+// deleteAccount removes the account; its wallet, sessions, API keys and split links cascade. Image
+// files stay: they are named by their content, so another card may show the same one.
 func (s server) deleteAccount(w http.ResponseWriter, r *http.Request) {
 	a, ok := s.current(w, r)
 	if !ok {
@@ -117,7 +118,7 @@ func ResetLink(db *sql.DB, email string) (string, error) {
 	var id int64
 	err := db.QueryRow("SELECT id FROM accounts WHERE email=?", strings.ToLower(strings.TrimSpace(email))).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("找不到账户 %s", email)
+		return "", fmt.Errorf("找不到账户 %s，请检查邮箱有没有拼错", email)
 	}
 	if err != nil {
 		return "", err
@@ -180,7 +181,7 @@ func (s server) resetWithToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(input.Password) < 8 || len(input.Password) > 72 {
-		fail(w, 400, "新密码须为 8 至 72 字节")
+		fail(w, 400, "新"+passwordRule)
 		return
 	}
 	hash := sha256.Sum256([]byte(input.Token))
@@ -198,7 +199,7 @@ func (s server) resetWithToken(w http.ResponseWriter, r *http.Request) {
 	a := account{}
 	err = tx.QueryRow("SELECT a.id,a.email FROM password_resets p JOIN accounts a ON a.id=p.user_id WHERE p.token=? AND p.expires>?", hash[:], time.Now().Unix()).Scan(&a.ID, &a.Email)
 	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, 400, "链接无效或已过期，请重新申请")
+		fail(w, 400, "链接无效或已过期，请回到登录页点「忘记密码？」重新获取")
 		return
 	}
 	if err == nil {

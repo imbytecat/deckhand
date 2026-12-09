@@ -1,8 +1,13 @@
 import type { ISODate } from '@/lib/dates'
 import {
-  blankCard, blankKeep, blankLog, blankSim, blankSpec, emptyWallet, perkFromSpec,
+  blankCard, blankKeep, blankLog, blankSim, blankSpec, perkFromSpec, walletSchema,
   type Card, type Expense, type Keep, type Perk, type Sim, type SimLog, type SimLogKind, type Wallet,
 } from './model'
+
+export const emptyWallet = (): Wallet => ({
+  schema: walletSchema, homeCurrency: 'CNY', cards: [], sims: [], bills: [], expenses: [], perks: [], templates: [],
+  split: { enabled: false, people: [], settlements: [] },
+})
 
 /** Test builders: a CNY card `c1` and records on it, overridable field by field. */
 export const card = (patch: Partial<Card> = {}): Card => ({ ...blankCard(), id: 'c1', bank: '工商银行', name: '白金', ...patch })

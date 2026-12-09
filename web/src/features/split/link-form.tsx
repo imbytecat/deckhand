@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { Clock, Link2, ShieldCheck } from 'lucide-react'
+import { toast } from 'sonner'
+import { ConfirmButton } from '@/components/confirm-button'
 import { FormBody, FormField } from '@/components/form'
 import { OneTimeLinkBox } from '@/components/one-time-link'
 import { PersonAvatar } from '@/components/person-avatar'
@@ -9,12 +11,12 @@ import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import type { Person } from '@/domain/model'
 import { linkURL, useLinkActions, usePublicConfig, useSplitLinks, type LinkState, type OneTimeLink } from '@/lib/api'
-import { formatShort, toISO } from '@/lib/dates'
+import { formatShort, fromUnix } from '@/lib/dates'
 
 function status(link?: LinkState) {
   if (!link) return '还没有关联账号'
-  if (link.accepted) return `已关联 ${link.member}`
-  if (link.expires) return `已发出邀请，等待对方接受（${formatShort(toISO(new Date(link.expires * 1000)))}前有效）`
+  if (link.accepted) return `已关联账号 ${link.member}`
+  if (link.expires) return `已发出邀请，等待对方接受（${formatShort(fromUnix(link.expires))}前有效）`
   return '邀请链接已过期，可以重新生成'
 }
 
@@ -82,18 +84,36 @@ export function LinkForm({ person, onDone }: { person: Person; onDone: () => voi
           </>
         )}
       </FormBody>
-      <div className="flex items-center gap-2 border-t bg-muted/30 px-6 py-4">
-        {link && !issued && (
-          <Button type="button" variant="destructive" size="sm" disabled={unlink.isPending} onClick={() => unlink.mutate(person.id, { onSuccess: onDone })}>
-            {link.accepted ? '取消关联' : '撤回邀请'}
-          </Button>
+      <div className="flex flex-wrap items-center gap-2 border-t bg-muted/30 px-6 py-4">
+        {/* An expired invite has nothing left to withdraw; generating a new one replaces it. */}
+        {link && !issued && (link.accepted || link.expires > 0) && (
+          <ConfirmButton
+            confirmLabel={link.accepted ? '确认解除关联' : '确认撤回'}
+            warning={
+              link.accepted
+                ? `${link.member} 将看不到你划给 TA 的消费和还款；你这边的分账记录不变，要恢复需重新邀请`
+                : '已发出的邀请链接会立即失效，对方打开时会提示链接无效；需要时可以重新生成'
+            }
+            onConfirm={() =>
+              unlink.mutate(person.id, {
+                onSuccess: () => {
+                  toast.success(link.accepted ? '已解除账号关联' : '已撤回邀请链接')
+                  onDone()
+                },
+              })
+            }
+            pending={unlink.isPending}
+            className="hover:text-destructive"
+          >
+            {link.accepted ? '解除账号关联' : '撤回邀请链接'}
+          </ConfirmButton>
         )}
         <div className="ml-auto flex gap-2">
           <DialogClose render={<Button type="button" variant={issued || link?.accepted ? 'default' : 'outline'} />}>{issued || link ? '关闭' : '取消'}</DialogClose>
           {!issued && !link?.accepted && (
             <Button type="submit" disabled={invite.isPending}>
               {invite.isPending && <Spinner />}
-              {link ? '重新生成链接' : '生成邀请链接'}
+              {link ? '重新生成邀请链接' : '生成邀请链接'}
             </Button>
           )}
         </div>

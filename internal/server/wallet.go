@@ -26,7 +26,7 @@ func revision(user, version int64) string { return fmt.Sprintf(`"wallet-%d-%d"`,
 func (s server) envelope(w http.ResponseWriter, a account) {
 	tag := revision(a.ID, a.Version)
 	w.Header().Set("ETag", tag)
-	reply(w, 200, map[string]any{"email": a.Email, "admin": s.isAdmin(a.ID), "version": a.Version, "revision": tag, "data": a.Data})
+	reply(w, 200, map[string]any{"email": a.Email, "admin": s.isAdmin(a.ID), "revision": tag, "data": a.Data})
 }
 
 func (s server) getWallet(w http.ResponseWriter, r *http.Request) {
@@ -46,30 +46,31 @@ func (s server) save(w http.ResponseWriter, r *http.Request) {
 	}
 	tag := r.Header.Get("If-Match")
 	if tag == "" {
-		fail(w, 428, "请重新加载卡包版本")
+		fail(w, 428, "页面版本过旧，请刷新页面后再操作")
 		return
 	}
-	prefix := fmt.Sprintf(`"wallet-%d-`, a.ID)
-	value, ok := strings.CutPrefix(tag, prefix)
+	// The revision names the account as well as the version: a page still showing an account that
+	// another tab has since signed out of cannot save its changes into the new one.
+	value, ok := strings.CutPrefix(tag, fmt.Sprintf(`"wallet-%d-`, a.ID))
 	value, closed := strings.CutSuffix(value, `"`)
 	expected, err := strconv.ParseInt(value, 10, 64)
 	if !ok || !closed || err != nil || expected < 1 {
-		fail(w, 409, "会话或卡包版本已变化，请刷新后重试")
+		fail(w, 412, "你已在别的页面换了账户登录，这次修改没有保存")
 		return
 	}
 	var input struct{ Data wallet.Wallet }
 	if !readBody(w, r, &input) {
 		return
 	}
-	if !input.Data.Valid() {
-		fail(w, 400, "数据未通过校验，请刷新页面后重试")
+	if err = input.Data.Validate(); err != nil {
+		fail(w, 400, "保存失败："+err.Error())
 		return
 	}
 	data, _ := json.Marshal(input.Data)
 	var version int64
 	err = s.db.QueryRow("UPDATE wallets SET data=?,version=version+1 WHERE user_id=? AND version=? RETURNING version", string(data), a.ID, expected).Scan(&version)
 	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, 409, "其他设备已更新卡包，请刷新后重试")
+		fail(w, 409, "数据刚在别的页面或设备上改过，已载入最新内容，请再保存一次")
 		return
 	}
 	if err != nil {
@@ -77,13 +78,13 @@ func (s server) save(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.pruneLinks(a.ID, input.Data)
-	s.discardUnusedFaces(a.ID, input.Data)
 	tag = revision(a.ID, version)
 	w.Header().Set("ETag", tag)
-	reply(w, 200, map[string]any{"version": version, "revision": tag})
+	reply(w, 200, map[string]any{"revision": tag})
 }
 
-// loadWallet reads the stored wallet; anything that is not the current wallet schema counts as empty.
+// loadWallet reads the stored wallet. One that does not read as the current schema is an error:
+// treating it as empty would let the next change save over everything in it.
 func (s server) loadWallet(userID int64) (wallet.Wallet, int64, error) {
 	var raw string
 	var version int64
@@ -91,8 +92,8 @@ func (s server) loadWallet(userID int64) (wallet.Wallet, int64, error) {
 		return wallet.Wallet{}, 0, err
 	}
 	var w wallet.Wallet
-	if json.Unmarshal([]byte(raw), &w) != nil || w.Schema != wallet.Schema {
-		w = wallet.Empty()
+	if err := json.Unmarshal([]byte(raw), &w); err != nil {
+		return wallet.Wallet{}, 0, fmt.Errorf("wallet of account %d: %w", userID, err)
 	}
 	return w, version, nil
 }
@@ -108,8 +109,8 @@ func (s server) updateWallet(userID int64, change func(*wallet.Wallet) error) er
 		if err = change(&w); err != nil {
 			return err
 		}
-		if !w.Valid() {
-			return statusError{400, "数据未通过校验"}
+		if err = w.Validate(); err != nil {
+			return statusError{400, "保存失败：" + err.Error()}
 		}
 		data, _ := json.Marshal(w)
 		res, err := s.db.Exec("UPDATE wallets SET data=?,version=version+1 WHERE user_id=? AND version=?", string(data), userID, version)

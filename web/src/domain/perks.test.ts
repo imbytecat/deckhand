@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { card, expense, perk, wallet } from './fixtures'
-import { cardYear, needText, periodAt, progress, ruleText, statusOf, suggestIcon, windowOf, yearValue } from './perks'
+import { needText, perkSummary, periodAt, progress, ruleText, statusOf, suggestIcon, yearValue } from './perks'
 
 describe('perk periods', () => {
   test('anchored periods keep month-end anchors and calendar boundaries', () => {
@@ -14,12 +14,12 @@ describe('perk periods', () => {
   })
   test('windows clip to the perk dates and follow the card anniversary', () => {
     const p = perk({ cadence: 'year', anchor: 'card', start: '2026-05-10', end: '2027-01-31' })
-    const cards = [card({ anniversary: '2025-03-01' })]
-    expect(windowOf(p, cards, '2026-06-01')).toEqual({ state: 'active', start: '2026-05-10', end: '2027-01-31' })
-    expect(windowOf(p, cards, '2026-04-01').state).toBe('upcoming')
-    expect(windowOf(p, cards, '2027-02-01').state).toBe('ended')
+    const w = wallet({ cards: [card({ anniversary: '2025-03-01' })] })
+    expect(progress(p, w, '2026-06-01').window).toEqual({ state: 'active', start: '2026-05-10', end: '2027-01-31' })
+    expect(progress(p, w, '2026-04-01').window.state).toBe('upcoming')
+    expect(progress(p, w, '2027-02-01').window.state).toBe('ended')
     const open = perk({ cadence: 'year', anchor: 'card', start: '2020-01-01', end: '' })
-    expect(windowOf(open, cards, '2026-06-01')).toEqual({ state: 'active', start: '2026-03-01', end: '2027-02-28' })
+    expect(progress(open, w, '2026-06-01').window).toEqual({ state: 'active', start: '2026-03-01', end: '2027-02-28' })
   })
 })
 
@@ -67,6 +67,7 @@ describe('perk progress', () => {
     })
     const pr = progress(p, w, '2026-06-01')
     expect(pr.counted.map((e) => e.id)).toEqual(['a'])
+    expect(pr.excluded.map((e) => e.id)).toEqual(['x'])
     expect(pr.unpriced).toBe(1)
     expect(pr.count).toBe(1)
     expect(pr.amount).toBe(70000)
@@ -88,6 +89,20 @@ describe('perk progress', () => {
   })
 })
 
+describe('perk summary', () => {
+  test('counts what is usable and what is still running, most urgent first', () => {
+    const quota = perk({ id: 'q', name: 'a quota', count: 2 })
+    const spent = perk({ id: 's', name: '用完的', count: 1, logs: [{ id: 'l', date: '2026-06-01', count: 1, amount: 0, note: '', done: false }] })
+    const goal = perk({ id: 'g', type: 'goal', name: 'b goal', count: 3, auto: true })
+    const reached = perk({ id: 'r', type: 'goal', name: '已达标', count: 1, logs: [{ id: 'm', date: '2026-06-01', count: 1, amount: 0, note: '', done: false }] })
+    const info = perk({ id: 'i', type: 'info', name: '救援' })
+    const w = wallet({ perks: [spent, quota, info, goal, reached] })
+    const sum = perkSummary(w, '2026-06-15')
+    expect([sum.usable, sum.running]).toEqual([1, 1])
+    expect(sum.urgent.map((p) => p.id)).toEqual(['r', 'q', 'g', 's'])
+  })
+})
+
 describe('card years', () => {
   test('value delivered this card year', () => {
     const c = card({ anniversary: '2025-12-20', currencies: ['CNY'] })
@@ -96,7 +111,8 @@ describe('card years', () => {
       { id: 'b', date: '2025-11-01', count: 1, amount: 0, note: '', done: false },
     ] })
     const ride = perk({ count: 0, amount: 1000, logs: [{ id: 'c', date: '2026-06-01', count: 0, amount: 650, note: '', done: false }] })
-    expect(cardYear(c, '2026-06-01')).toEqual({ start: '2025-12-20', end: '2026-12-19' })
-    expect(yearValue(c, [lounge, ride], '2026-06-01').value).toBe(20650)
+    const year = yearValue(c, [lounge, ride], '2026-06-01')
+    expect(year.period).toEqual({ start: '2025-12-20', end: '2026-12-19' })
+    expect(year.value).toBe(20650)
   })
 })

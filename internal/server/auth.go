@@ -34,7 +34,7 @@ func (s server) current(w http.ResponseWriter, r *http.Request) (account, bool) 
 	var a account
 	err := s.db.QueryRow(`SELECT a.id,a.email FROM sessions s JOIN accounts a ON a.id=s.user_id WHERE s.token=? AND s.expires>?`, sessionHash(r), time.Now().Unix()).Scan(&a.ID, &a.Email)
 	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, 401, "请登录账户")
+		fail(w, 401, "登录已失效，请重新登录")
 		return a, false
 	}
 	if err != nil {
@@ -47,38 +47,41 @@ func (s server) current(w http.ResponseWriter, r *http.Request) (account, bool) 
 func (s server) setCookie(w http.ResponseWriter, r *http.Request, value string, age int) {
 	http.SetCookie(w, &http.Cookie{Name: "deckhand_session", Value: value, Path: "/", MaxAge: age, HttpOnly: true, Secure: s.secure || r.TLS != nil, SameSite: http.SameSiteLaxMode})
 }
-func (s server) auth(w http.ResponseWriter, r *http.Request) {
+
+// credentials reads the email and password a sign-in or sign-up form sends.
+func credentials(w http.ResponseWriter, r *http.Request) (email, password, invite string, ok bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, 8192)
 	// Invite is a split invite token; it lets its holder sign up while registration is closed.
 	var input struct{ Email, Password, Invite string }
 	if !readBody(w, r, &input) {
-		return
+		return "", "", "", false
 	}
-	email := strings.ToLower(strings.TrimSpace(input.Email))
-	if !validAddress(email) || len(input.Password) < 8 || len(input.Password) > 72 {
-		fail(w, 400, "请输入有效邮箱和 8 至 72 字节的密码")
+	email = strings.ToLower(strings.TrimSpace(input.Email))
+	if !validAddress(email) {
+		fail(w, 400, "邮箱格式不对，请检查后重新输入")
+		return "", "", "", false
+	}
+	if len(input.Password) < 8 || len(input.Password) > 72 {
+		fail(w, 400, passwordRule)
+		return "", "", "", false
+	}
+	return email, input.Password, input.Invite, true
+}
+
+// passwordRule is the one password rule, in the words the forms use: bcrypt reads at most 72 bytes.
+const passwordRule = "密码要 8 到 72 个字符（一个汉字算 3 个）"
+
+func (s server) login(w http.ResponseWriter, r *http.Request) {
+	email, password, _, ok := credentials(w, r)
+	if !ok {
 		return
 	}
 	a := account{Email: email}
-	registering := r.URL.Path == "/api/register"
-	if registering && !s.mayRegister(input.Invite) {
-		fail(w, 403, "注册未开放，请向管理员要账户，或使用收到的邀请链接注册")
+	var hash []byte
+	err := s.db.QueryRow("SELECT id,password FROM accounts WHERE email=?", email).Scan(&a.ID, &hash)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil) {
+		fail(w, 401, "邮箱或密码不正确")
 		return
-	}
-	var password []byte
-	var err error
-	if registering {
-		password, err = bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
-	} else {
-		err = s.db.QueryRow("SELECT id,password FROM accounts WHERE email=?", email).Scan(&a.ID, &password)
-		if errors.Is(err, sql.ErrNoRows) {
-			fail(w, 401, "邮箱或密码错误")
-			return
-		}
-		if err == nil && bcrypt.CompareHashAndPassword(password, []byte(input.Password)) != nil {
-			fail(w, 401, "邮箱或密码错误")
-			return
-		}
 	}
 	if err != nil {
 		internal(w, err)
@@ -90,16 +93,38 @@ func (s server) auth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if registering {
-		a.ID, err = createAccount(tx, email, password)
-		if errors.Is(err, errTaken) {
-			fail(w, 409, "该邮箱已注册")
-			return
-		}
-		if err != nil {
-			internal(w, err)
-			return
-		}
+	s.finishSignIn(w, r, tx, a)
+}
+
+func (s server) register(w http.ResponseWriter, r *http.Request) {
+	email, password, invite, ok := credentials(w, r)
+	if !ok {
+		return
+	}
+	if !s.mayRegister(invite) {
+		fail(w, 403, "这里暂不开放注册。请向管理员要一个账户，或用收到的分账邀请链接注册")
+		return
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		internal(w, err)
+		return
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		internal(w, err)
+		return
+	}
+	defer tx.Rollback()
+	a := account{Email: email}
+	a.ID, err = createAccount(tx, email, hash)
+	if errors.Is(err, errTaken) {
+		fail(w, 409, "这个邮箱已经注册过了，请直接登录")
+		return
+	}
+	if err != nil {
+		internal(w, err)
+		return
 	}
 	s.finishSignIn(w, r, tx, a)
 }
@@ -127,10 +152,11 @@ func createAccount(tx *sql.Tx, email string, passwordHash []byte) (int64, error)
 	return id, err
 }
 
-// Sessions last 30 days from sign-in and are not extended, so the newest one tells when the account last signed in.
+// Sessions last 30 days from sign-in and are not extended.
 const sessionTTL = 30 * 24 * 60 * 60
 
-// finishSignIn opens a session inside tx, commits, sets the cookie and replies with the account.
+// finishSignIn opens a session inside tx, notes the sign-in, commits, sets the cookie and replies
+// with the account.
 func (s server) finishSignIn(w http.ResponseWriter, r *http.Request, tx *sql.Tx, a account) {
 	token, hash := newToken()
 	now := time.Now().Unix()
@@ -139,6 +165,10 @@ func (s server) finishSignIn(w http.ResponseWriter, r *http.Request, tx *sql.Tx,
 		return
 	}
 	if _, err := tx.Exec("INSERT INTO sessions(token,user_id,expires) VALUES(?,?,?)", hash, a.ID, now+sessionTTL); err != nil {
+		internal(w, err)
+		return
+	}
+	if _, err := tx.Exec("UPDATE accounts SET last_login=? WHERE id=?", now, a.ID); err != nil {
 		internal(w, err)
 		return
 	}

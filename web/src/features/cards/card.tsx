@@ -1,18 +1,17 @@
-import { useEffect, type ReactNode } from 'react'
-import { Link, getRouteApi, useNavigate } from '@tanstack/react-router'
+import { Link, Navigate, getRouteApi } from '@tanstack/react-router'
 import { ArrowLeft, Ellipsis, LayoutTemplate, Pencil, Plus, ShoppingBag } from 'lucide-react'
 import { CardFace } from '@/components/card-face'
 import { useEditor } from '@/components/editor-context'
 import { RegionLabel } from '@/components/flag'
-import { Panel, Section, ToneBadge } from '@/components/page'
+import { Facts, Panel, Section, ToneBadge } from '@/components/page'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { feeDates } from '@/domain/billing'
-import { networkName, outcomeName, type Card } from '@/domain/model'
-import { byUrgency, yearValue } from '@/domain/perks'
+import { feeDates, feeLabel } from '@/domain/billing'
+import { networkName, newestFirst, outcomeName, type Card } from '@/domain/model'
+import { perksByUrgency, yearValue } from '@/domain/perks'
 import { keepState, simLabel } from '@/domain/sims'
-import { templateFromCard } from '@/domain/templates'
+import { linkedTemplate, saveAsTemplate } from '@/domain/templates'
 import { ExpenseRow } from '@/features/expenses/expenses'
 import { InfoRow, PerkTile } from '@/features/perks/tiles'
 import { SimLine } from '@/features/sims/sims'
@@ -23,25 +22,19 @@ import { BillRow, MissingStatements } from './bills'
 
 const route = getRouteApi('/_app/cards/$cardId')
 
-function Facts({ card }: { card: Card }) {
+function CardFacts({ card }: { card: Card }) {
   const fee = feeDates(card)
-  const facts: [string, ReactNode][] = [
-    ['账单日', card.statementDay ? `每月 ${card.statementDay} 日` : '未设置'],
-    ['还款日', card.dueDay ? (card.dueMode === 'after' ? `账单日后 ${card.dueDay} 天` : `每月 ${card.dueDay} 日`) : '未设置'],
-    ['年费', card.fee === null ? '待核实' : card.fee === 0 ? '免年费' : money(card.fee, card.currencies[0], { trim: true })],
-    ['下次年费日', fee ? `${formatShort(fee.next.date)}（${daysUntil(fee.next.date)} 天后）` : '未设置'],
-    ['结算币种', card.currencies.join(' / ')],
-    ['发卡地区', <RegionLabel key="region" code={card.region} />],
-  ]
   return (
-    <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3">
-      {facts.map(([k, v]) => (
-        <div key={k} className="min-w-0">
-          <dt className="text-xs text-muted-foreground">{k}</dt>
-          <dd className="tabular mt-0.5 truncate text-sm font-medium">{v}</dd>
-        </div>
-      ))}
-    </dl>
+    <Facts
+      items={[
+        ['账单日', card.statementDay ? `每月 ${card.statementDay} 日` : '未设置'],
+        ['还款日', card.dueDay ? (card.dueMode === 'after' ? `账单日后 ${card.dueDay} 天` : `每月 ${card.dueDay} 日`) : '未设置'],
+        ['年费', feeLabel(card)],
+        ['下次年费日', fee ? `${formatShort(fee.next.date)}（${daysUntil(fee.next.date) === 0 ? '今天' : `${daysUntil(fee.next.date)} 天后`}）` : '未设置'],
+        ['结算币种', card.currencies.join(' / ')],
+        ['发卡地区', <RegionLabel key="region" code={card.region} />],
+      ]}
+    />
   )
 }
 
@@ -85,11 +78,9 @@ function FeeTab({ card }: { card: Card }) {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Panel className="space-y-1 p-5">
           <p className="text-xs text-muted-foreground">下次年费</p>
-          <p className="tabular text-2xl font-semibold tracking-tight">
-            {card.fee === null ? '待核实' : card.fee === 0 ? '免年费' : money(card.fee, card.currencies[0], { trim: true })}
-          </p>
+          <p className="tabular text-2xl font-semibold tracking-tight">{feeLabel(card)}</p>
           <p className="text-xs text-muted-foreground">
-            {fee ? `${formatShort(fee.next.date)} · ${daysUntil(fee.next.date)} 天后` : '设置“年费日”后会在扣费前提醒'}
+            {fee ? `${formatShort(fee.next.date)} · ${daysUntil(fee.next.date) === 0 ? '今天' : `${daysUntil(fee.next.date)} 天后`}` : '在卡片资料中填写「年费日」后，会在扣年费前提醒你'}
           </p>
           {fee?.next.record && <ToneBadge tone="ok" className="mt-2">{outcomeName[fee.next.record.outcome]}</ToneBadge>}
         </Panel>
@@ -99,7 +90,7 @@ function FeeTab({ card }: { card: Card }) {
           </p>
           <p className="tabular text-2xl font-semibold tracking-tight">{money(year.value, card.currencies[0], { trim: true })}</p>
           <p className="text-xs text-muted-foreground">
-            {card.fee ? `约为年费的 ${Math.round((year.value / card.fee) * 100)}% · ` : ''}按额度的实际使用和“每次约值”估算
+            {card.fee ? `约为年费的 ${Math.round((year.value / card.fee) * 100)}% · ` : ''}按「可用额度」的实际使用和「每次约值」估算
           </p>
         </Panel>
       </div>
@@ -115,8 +106,10 @@ function FeeTab({ card }: { card: Card }) {
         <Section
           title="年费记录"
           action={
+            // The coming fee once the last one is recorded or the coming one is near; until then the last
+            // one, so a fee that went unrecorded can still be filled in.
             <Button size="sm" variant="outline" onClick={() => open({ kind: 'fee', card, date: fee.last.record || daysUntil(fee.next.date) <= 60 ? fee.next.date : fee.last.date })}>
-              记录结果
+              记录年费结果
             </Button>
           }
         >
@@ -145,23 +138,18 @@ export function CardPage() {
   const { cardId } = route.useParams()
   const wallet = useWallet()
   const open = useEditor()
-  const navigate = useNavigate()
   const { update } = useUpdate()
   const card = wallet.cards.find((c) => c.id === cardId)
   // Deleting happens inside the edit dialog; leave the page once the card is gone.
-  useEffect(() => {
-    if (!card) void navigate({ to: '/cards', replace: true })
-  }, [card, navigate])
-  if (!card) return null
-  const perks = wallet.perks.filter((p) => p.cardIds.includes(card.id)).sort(byUrgency(wallet))
+  if (!card) return <Navigate to="/cards" replace />
+  const perks = perksByUrgency(wallet, wallet.perks.filter((p) => p.cardIds.includes(card.id)))
   const tracked = perks.filter((p) => p.type !== 'info')
   const infos = perks.filter((p) => p.type === 'info')
   const bills = wallet.bills.filter((b) => b.cardId === card.id).sort((a, b) => b.due.localeCompare(a.due))
-  const expenses = wallet.expenses.filter((e) => e.cardId === card.id).sort((a, b) => b.date.localeCompare(a.date))
-  const saveTemplate = () => {
-    const t = templateFromCard(card, wallet.perks)
-    void update((w) => ({ ...w, templates: [...w.templates, t], cards: w.cards.map((c) => (c.id === card.id ? { ...c, product: t.key } : c)) }), '已存为模板，可在添加卡片时选用')
-  }
+  const expenses = newestFirst(wallet.expenses.filter((e) => e.cardId === card.id))
+  const linked = linkedTemplate(wallet, card)
+  const saveTemplate = () =>
+    void update((w) => saveAsTemplate(w, card.id), linked ? `已用这张卡的资料和权益更新模板「${card.bank} ${card.name}」` : `已把「${card.bank} ${card.name}」存为模板，添加信用卡时可选用`)
 
   return (
     <div className="space-y-8">
@@ -183,10 +171,10 @@ export function CardPage() {
             <div className="flex shrink-0 gap-2">
               <Button variant="outline" onClick={() => open({ kind: 'card', card })}>
                 <Pencil />
-                编辑
+                编辑信用卡
               </Button>
               <DropdownMenu>
-                <DropdownMenuTrigger render={<Button variant="outline" size="icon" aria-label="更多操作" />}>
+                <DropdownMenuTrigger render={<Button variant="outline" size="icon" aria-label={`「${card.name}」的更多操作`} />}>
                   <Ellipsis />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="min-w-44">
@@ -196,13 +184,13 @@ export function CardPage() {
                   </DropdownMenuItem>
                   <DropdownMenuItem onClick={saveTemplate}>
                     <LayoutTemplate />
-                    存为模板
+                    {linked ? '用这张卡更新模板' : '存为模板'}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
           </div>
-          <Facts card={card} />
+          <CardFacts card={card} />
           {card.note && <p className="rounded-2xl bg-muted/50 px-4 py-3 text-sm text-muted-foreground">{card.note}</p>}
           <Numbers card={card} />
         </div>
@@ -225,7 +213,7 @@ export function CardPage() {
               添加任务
             </Button>
             <Button size="sm" variant="outline" onClick={() => open({ kind: 'perk', cardId: card.id, type: 'info' })}>
-              添加保障
+              添加服务
             </Button>
           </div>
           {tracked.length > 0 && (
@@ -244,7 +232,7 @@ export function CardPage() {
               </Panel>
             </Section>
           )}
-          {!perks.length && <p className="text-sm text-muted-foreground">还没有权益。贵宾厅、延误险这类按次数或金额用的，选“额度”；刷免年费、首刷礼这类要刷够的，选“任务”。</p>}
+          {!perks.length && <p className="text-sm text-muted-foreground">还没有权益。贵宾厅、延误险这类按次数或金额使用的，点「添加额度」；刷满免年费、首刷礼这类要刷够金额的，点「添加任务」。</p>}
         </TabsContent>
         <TabsContent value="bills" className="space-y-4">
           <MissingStatements cards={[card]} />
@@ -261,17 +249,17 @@ export function CardPage() {
               ))}
             </Panel>
           ) : (
-            <p className="text-sm text-muted-foreground">暂无账单</p>
+            <p className="text-sm text-muted-foreground">这张卡还没有账单。点「添加账单」记录第一期。</p>
           )}
         </TabsContent>
         <TabsContent value="expenses" className="space-y-4">
           <div className="flex justify-between gap-2">
             <Button size="sm" variant="ghost" render={<Link to="/expenses" search={{ card: card.id }} />}>
-              查看全部 {expenses.length} 笔
+              查看全部 {expenses.length} 笔消费
             </Button>
             <Button size="sm" variant="outline" onClick={() => open({ kind: 'expense', cardId: card.id })}>
               <Plus />
-              记一笔
+              记一笔消费
             </Button>
           </div>
           {expenses.length ? (
@@ -281,7 +269,7 @@ export function CardPage() {
               ))}
             </Panel>
           ) : (
-            <p className="text-sm text-muted-foreground">暂无消费记录</p>
+            <p className="text-sm text-muted-foreground">这张卡还没有消费记录。点「记一笔消费」开始记录。</p>
           )}
         </TabsContent>
         <TabsContent value="fee">

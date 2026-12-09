@@ -4,8 +4,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strconv"
-	"strings"
+	"regexp"
+	"time"
 
 	"deckhand/internal/media"
 	"deckhand/internal/wallet"
@@ -14,70 +14,69 @@ import (
 // maxFaceUpload bounds a face upload: a picture from a phone, before the server scales it.
 const maxFaceUpload = 24 << 20
 
+// faceName is a stored face: the SHA-256 of the WebP, which is also its address.
+var faceName = regexp.MustCompile(`^[0-9a-f]{64}\.webp$`)
+
 // faceUpload stores a card face the user chose from their own files, and answers with the path the
 // card keeps. The server crops and scales it, so what is stored is exactly what a face draws.
 func (s server) faceUpload(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.current(w, r)
-	if !ok {
+	if _, ok := s.current(w, r); !ok {
 		return
 	}
-	limit := http.MaxBytesReader(w, r.Body, maxFaceUpload)
-	picture, err := io.ReadAll(limit)
+	// A large photo over a slow connection takes longer than the server allows an ordinary request.
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(5 * time.Minute))
+	picture, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxFaceUpload))
+	if _, tooBig := errors.AsType[*http.MaxBytesError](err); tooBig {
+		fail(w, 413, "图片太大了，请选择 24 MB 以内的图片")
+		return
+	}
 	if err != nil {
-		fail(w, 413, "图片太大，请选择 24 MB 以内的图片")
+		fail(w, 400, "图片没有传完，请检查网络后重试")
 		return
 	}
-	name, err := s.faces.Save(a.ID, picture)
-	if errors.Is(err, media.ErrPicture) {
-		fail(w, 400, "无法识别这张图片，请选择 PNG、JPEG 或 WebP")
+	s.storeFace(w, r, picture, "无法识别这张图片，请选择 PNG、JPEG 或 WebP 格式的图片")
+}
+
+// storeFace cuts a picture into a card face, stores it and answers with the path the card keeps.
+func (s server) storeFace(w http.ResponseWriter, r *http.Request, picture []byte, unreadable string) {
+	face, err := media.Face(r.Context(), picture)
+	switch {
+	case errors.Is(err, media.ErrPicture):
+		fail(w, 400, unreadable)
+		return
+	case errors.Is(err, media.ErrTooLarge):
+		fail(w, 413, "图片像素太多，请选择 5000 万像素以内的图片")
+		return
+	case err != nil:
+		internal(w, err)
 		return
 	}
+	name, err := s.images.Put(face, ".webp")
 	if err != nil {
 		internal(w, err)
 		return
 	}
-	reply(w, 200, map[string]string{"image": media.URLPath(name)})
+	reply(w, 200, map[string]string{"image": wallet.FacePath(name)})
 }
 
-// face serves a stored card face. Files are named by the server and scoped to the account that
-// saved them, so a path from one wallet never reaches another's picture.
+// face serves a stored card face to a signed-in user. A face is named by its content, so the
+// address of one picture never shows another, and the browser can keep it for good.
 func (s server) face(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.current(w, r)
-	if !ok {
+	if _, ok := s.current(w, r); !ok {
 		return
 	}
-	name := "c/" + strings.TrimPrefix(r.URL.Path, "/api/images/")
-	data, err := s.faces.Read(a.ID, name)
-	if errors.Is(err, media.ErrNotFound) || errors.Is(err, media.ErrName) {
-		fail(w, 404, "找不到这张卡面")
+	name := r.PathValue("name")
+	if !faceName.MatchString(name) {
+		fail(w, 404, "找不到这张卡面图片")
 		return
 	}
+	f, err := s.images.Open(name)
 	if err != nil {
-		internal(w, err)
+		fail(w, 404, "找不到这张卡面图片")
 		return
 	}
+	defer f.Close()
 	w.Header().Set("Content-Type", "image/webp")
-	// Faces are named by content-free random names and never rewritten, so they can be kept.
 	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
-	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	_, _ = w.Write(data)
-}
-
-// discardUnusedFaces removes the pictures no card refers to any more: the card was deleted, or its
-// picture was replaced. It runs after a save, so a picture another tab is still showing is not
-// pulled away before that tab saves.
-func (s server) discardUnusedFaces(userID int64, w wallet.Wallet) {
-	used := make(map[string]bool, len(w.Cards))
-	for _, c := range w.Cards {
-		used[c.Image] = true
-	}
-	names, err := s.faces.Names(userID)
-	if err != nil {
-		return
-	}
-	for _, name := range names {
-		if !used[media.URLPath(name)] {
-			_ = s.faces.Remove(userID, name)
-		}
-	}
+	http.ServeContent(w, r, "", time.Time{}, f)
 }

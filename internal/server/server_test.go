@@ -88,8 +88,8 @@ func TestWalletSync(t *testing.T) {
 	call(phone, "PUT", "me/wallet", `{"data":`+data+"}", tag, 200)
 	call(desktop, "PUT", "me/wallet", `{"data":`+data+"}", tag, 409)
 	response := call(desktop, "GET", "me/wallet", "", "", 200)
-	if string(response["version"]) != "2" {
-		t.Fatal("missing updated version")
+	if string(response["revision"]) != `"\"wallet-1-2\""` {
+		t.Fatalf("revision after the save: %s", response["revision"])
 	}
 	var got wallet.Wallet
 	if err := json.Unmarshal(response["data"], &got); err != nil || len(got.Bills) != 1 || got.Bills[0].Amount != 328800 || len(got.Perks) != 3 {
@@ -100,8 +100,14 @@ func TestWalletSync(t *testing.T) {
 		t.Fatalf("account isolation failed: %s", res["data"])
 	}
 	current := `"wallet-1-2"`
-	call(phone, "PUT", "me/wallet", `{"data":`+strings.Replace(data, `"cardId":"icbc"`, `"cardId":"missing"`, 1)+"}", current, 400)
+	refused := call(phone, "PUT", "me/wallet", `{"data":`+strings.Replace(data, `"cardId":"icbc"`, `"cardId":"missing"`, 1)+"}", current, 400)
+	if string(refused["error"]) != `"保存失败：账单中 2026-11-05 这一条的所属卡片不存在，请重新选择卡片"` {
+		t.Fatalf("refusal: %s", refused["error"])
+	}
 	call(phone, "PUT", "me/wallet", `{"data":`+strings.Replace(data, `"schema":3`, `"schema":2`, 1)+"}", current, 400)
+	call(phone, "PUT", "me/wallet", `{"data":`+data+"}", "", 428)
+	// A page still showing another account cannot save into this one, nor retry into it.
+	call(phone, "PUT", "me/wallet", `{"data":`+data+"}", `"wallet-2-1"`, 412)
 	call(phone, "POST", "logout", "", "", 200)
 	call(phone, "GET", "me/wallet", "", "", 401)
 	call(desktop, "GET", "me/wallet", "", "", 200)

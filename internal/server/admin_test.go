@@ -1,15 +1,18 @@
 package server
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +21,38 @@ import (
 	"deckhand/internal/store"
 	"deckhand/internal/wallet/wallettest"
 )
+
+// unpack extracts a .tar.gz into dir and lists the files it held, in order.
+func unpack(t *testing.T, archive []byte, dir string) []string {
+	t.Helper()
+	zr, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(zr)
+	var names []string
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return names
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, h.Name)
+		path := filepath.Join(dir, filepath.FromSlash(h.Name))
+		data, err := io.ReadAll(tr)
+		if err == nil {
+			err = os.MkdirAll(filepath.Dir(path), 0o700)
+		}
+		if err == nil {
+			err = os.WriteFile(path, data, 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
 
 // testSite runs a server on a fresh database. Mail goes to the returned channel.
 func testSite(t *testing.T) (call func(c *http.Client, method, path, body string, want int) []byte, sent chan mail.Message) {
@@ -28,9 +63,7 @@ func testSite(t *testing.T) (call func(c *http.Client, method, path, body string
 	}
 	t.Cleanup(func() { db.Close() })
 	sent = make(chan mail.Message, 8)
-	s := server{db: db, version: "dev", deliver: func(_ context.Context, _ mail.Settings, m mail.Message) error { sent <- m; return nil }}
-	srv := httptest.NewServer(s.handler())
-	t.Cleanup(srv.Close)
+	srv := imageServer(t, server{db: db, version: "dev", deliver: func(_ context.Context, _ mail.Settings, m mail.Message) error { sent <- m; return nil }})
 	revisions := map[*http.Client]string{}
 	call = func(c *http.Client, method, path, body string, want int) []byte {
 		t.Helper()
@@ -170,12 +203,15 @@ func TestAdministrators(t *testing.T) {
 		t.Fatalf("system %+v", system)
 	}
 
-	// A backup is a complete, consistent copy of the database.
-	backup := filepath.Join(t.TempDir(), "backup.db")
-	if err := os.WriteFile(backup, call(owner, "GET", "/api/admin/backup", "", 200), 0o600); err != nil {
-		t.Fatal(err)
+	// A backup holds a consistent copy of the database and every image, laid out as the data
+	// directory is: unpacking it is the restore.
+	face := decode[struct{ Image string }](t, call(owner, "POST", "/api/images", string(upload(t, 160, 101)), 200)).Image
+	restored := t.TempDir()
+	files := unpack(t, call(owner, "GET", "/api/admin/backup", "", 200), restored)
+	if !slices.Equal(files, []string{"deckhand.db", "images/" + strings.TrimPrefix(face, "/api/images/")}) {
+		t.Fatalf("backup holds %v", files)
 	}
-	copied, err := store.Open(backup)
+	copied, err := store.Open(filepath.Join(restored, "deckhand.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

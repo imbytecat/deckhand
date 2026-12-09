@@ -5,8 +5,8 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
+	"net/netip"
 
-	"deckhand/internal/cache"
 	"deckhand/internal/cardart"
 	"deckhand/internal/carriers"
 	"deckhand/internal/fx"
@@ -22,24 +22,24 @@ type Config struct {
 	Secure bool
 	// Version is the build version shown on the admin system endpoint.
 	Version string
-	// Cache keeps catalogs fetched from the icon site between runs; nil keeps them in memory only.
-	Cache *cache.Store
-	// Faces stores the pictures of cards, as files next to the database.
-	Faces *media.Store
+	// Images holds card faces and carrier icons, as files next to the database.
+	Images *media.Store
+	// TrustedProxies are the reverse proxies whose X-Forwarded-For names the client.
+	TrustedProxies []netip.Prefix
 }
 
 // New returns the HTTP handler serving the API and the web client.
 func New(cfg Config) http.Handler {
-	return server{db: cfg.DB, secure: cfg.Secure, version: cfg.Version, cache: cfg.Cache, faces: cfg.Faces}.handler()
+	return server{db: cfg.DB, secure: cfg.Secure, version: cfg.Version, images: cfg.Images, proxies: cfg.TrustedProxies}.handler()
 }
 
 type server struct {
 	db      *sql.DB
 	secure  bool
 	version string
-	cache   *cache.Store
-	// faces stores card pictures on disk; the wallet keeps only their paths.
-	faces *media.Store
+	// images stores card faces and carrier icons on disk; a wallet keeps only their paths.
+	images  *media.Store
+	proxies []netip.Prefix
 	// rates answers reference-rate requests from the database; tests replace it with a fixed table.
 	rates rateBook
 	// art searches the CardArt gallery; tests replace it with a fake.
@@ -55,34 +55,34 @@ func (s server) handler() http.Handler {
 		s.rates = fx.New(s.db)
 	}
 	if s.carriers == nil {
-		s.carriers = carriers.New("", s.cache)
+		s.carriers = carriers.New("", s.db)
 	}
 	if s.art == nil {
 		s.art = cardart.New("")
 	}
-	if s.faces == nil {
-		s.faces = media.Open("")
-	}
+	// Each group shares one budget per client and minute across its routes.
+	signIn := s.limit(30, "登录或注册的尝试太频繁，请一分钟后再试")
+	sensitive := s.limit(30, "操作太频繁，请一分钟后再试")
+	// upstream asks another site or processes a picture; previews are many small pictures a list shows.
+	upstream := s.limit(60, "请求太频繁，请一分钟后再试")
+	previews := s.limit(600, "请求太频繁，请一分钟后再试")
+	external := s.limit(120, "API 请求太频繁，请一分钟后再试")
+
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/fx", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.current(w, r); ok {
 			s.fx(w, r)
 		}
 	})
-	sensitive := limit(30, "尝试次数过多，请稍后再试")
-	api.HandleFunc("GET /api/carriers", s.carrierSearch)
-	api.HandleFunc("GET /api/carriers/icons/{scope}/{name}", s.carrierIcon)
-	api.Handle("PUT /api/carriers/icons/{scope}/{name}", sensitive(http.HandlerFunc(s.carrierSave)))
-	art := limit(60, "请求过于频繁，请稍后再试")
-	api.Handle("GET /api/art", art(http.HandlerFunc(s.artSearch)))
-	api.Handle("GET /api/art/{id}/{version}/preview", art(http.HandlerFunc(s.artPreview)))
-	api.Handle("GET /api/art/{id}/{version}/card.png", art(http.HandlerFunc(s.artCopy)))
-	api.Handle("POST /api/art/{id}/{version}", art(http.HandlerFunc(s.artPick)))
-	api.Handle("POST /api/images", art(http.HandlerFunc(s.faceUpload)))
+	api.Handle("GET /api/carriers", upstream(http.HandlerFunc(s.carrierSearch)))
+	api.Handle("GET /api/carriers/icons/{scope}/{name}", previews(http.HandlerFunc(s.carrierIcon)))
+	api.Handle("GET /api/art", upstream(http.HandlerFunc(s.artSearch)))
+	api.Handle("GET /api/art/{id}/{version}/preview", previews(http.HandlerFunc(s.artPreview)))
+	api.Handle("POST /api/art/{id}/{version}", upstream(http.HandlerFunc(s.artPick)))
+	api.Handle("POST /api/images", upstream(http.HandlerFunc(s.faceUpload)))
 	api.HandleFunc("GET /api/images/{name}", s.face)
-	auth := limit(30, "登录或注册请求过于频繁，请稍后再试")(http.HandlerFunc(s.auth))
-	api.Handle("POST /api/register", auth)
-	api.Handle("POST /api/login", auth)
+	api.Handle("POST /api/register", signIn(http.HandlerFunc(s.register)))
+	api.Handle("POST /api/login", signIn(http.HandlerFunc(s.login)))
 	api.Handle("POST /api/me/password", sensitive(http.HandlerFunc(s.changePassword)))
 	api.Handle("POST /api/me/delete", sensitive(http.HandlerFunc(s.deleteAccount)))
 	api.HandleFunc("GET /api/config", s.publicConfig)
@@ -108,7 +108,6 @@ func (s server) handler() http.Handler {
 	api.HandleFunc("DELETE /api/me/split/shared/{id}", s.leaveShared)
 	api.Handle("GET /api/invites/{token}", sensitive(http.HandlerFunc(s.inviteInfo)))
 	api.Handle("POST /api/invites/{token}/accept", sensitive(http.HandlerFunc(s.acceptInvite)))
-	external := limit(120, "请求过于频繁，请稍后再试")
 	api.Handle("GET /api/v1/cards", external(s.keyed(s.apiCards)))
 	api.Handle("GET /api/v1/expenses", external(s.keyed(s.apiExpenses)))
 	api.Handle("POST /api/v1/expenses", external(s.keyed(s.apiCreateExpense)))
@@ -129,5 +128,5 @@ func (s server) handler() http.Handler {
 		w.Write([]byte("ok\n"))
 	})
 	mux.Handle("/", spa(web.Assets()))
-	return s.headers().Handler(http.NewCrossOriginProtection().Handler(mux))
+	return s.headers(http.NewCrossOriginProtection().Handler(mux))
 }

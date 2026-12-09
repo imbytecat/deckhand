@@ -1,22 +1,21 @@
 import { useState } from 'react'
 import { KeyRound, Plus, TriangleAlert } from 'lucide-react'
+import { ConfirmButton } from '@/components/confirm-button'
 import { CopyButton } from '@/components/copy-button'
-import { Panel, Section } from '@/components/page'
+import { Panel, QueryNote, Section } from '@/components/page'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { useApiKeys, useKeyActions } from '@/lib/api'
-import { formatShort, relativeDays, toISO } from '@/lib/dates'
-
-const day = (unix: number) => toISO(new Date(unix * 1000))
+import { formatShort, fromUnix, relativeDays } from '@/lib/dates'
 
 function Snippet({ title, text }: { title: string; text: string }) {
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-muted-foreground">{title}</span>
-        <CopyButton text={text} />
+        <CopyButton text={text} label={`复制${/^[A-Za-z]/.test(title) ? ' ' : ''}${title}`} />
       </div>
       <pre className="overflow-x-auto rounded-xl bg-muted px-3 py-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all select-all">{text}</pre>
     </div>
@@ -30,7 +29,7 @@ const example = (origin: string, token: string) =>
   -d '{"card":"8821","amount":"128.50","name":"星巴克"}'`
 
 const fields: [string, string][] = [
-  ['card', '必填。卡片 ID，或卡号后四位'],
+  ['card', '必填。卡片 ID（可从 GET /api/v1/cards 查到），或卡号后四位'],
   ['amount', '必填。消费金额，数字或字符串，如 "128.50"'],
   ['name', '必填。消费说明'],
   ['currency', '消费币种，默认是卡片的主结算币种'],
@@ -38,7 +37,7 @@ const fields: [string, string][] = [
   ['settled', '账单上的入账金额。外币消费不填时按当日参考汇率折算'],
   ['date', 'YYYY-MM-DD 或带时区的时间（如 2026-11-28T21:00:00+08:00），默认今天'],
   ['ref', '外部唯一编号。同一个 ref 重复推送只记一次，调用方重试时不会重复记账'],
-  ['person', '分账成员的名字或 ID（开启分账后可用），把这笔消费整笔划给 TA'],
+  ['person', '分账成员的名字或 ID（需先在设置里开启分账），把这笔消费整笔划给 TA'],
 ]
 
 function Docs({ origin }: { origin: string }) {
@@ -86,27 +85,20 @@ function Docs({ origin }: { origin: string }) {
 
 function KeyRow({ id, name, prefix, created, lastUsed }: { id: number; name: string; prefix: string; created: number; lastUsed: number }) {
   const { revoke } = useKeyActions()
-  const [confirming, setConfirming] = useState(false)
   return (
-    <div className="flex items-center gap-3 px-4 py-3">
+    <div className="flex flex-wrap items-center gap-3 px-4 py-3">
       <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-muted text-muted-foreground">
         <KeyRound className="size-4" />
       </span>
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium">{name}</p>
         <p className="truncate text-xs text-muted-foreground">
-          <code className="font-mono">{prefix}…</code> · {formatShort(day(created))} 创建 · {lastUsed ? `${relativeDays(day(lastUsed))}使用过` : '尚未使用'}
+          <code className="font-mono">{prefix}…</code> · {formatShort(fromUnix(created))} 创建 · {lastUsed ? `最近一次使用：${relativeDays(fromUnix(lastUsed))}` : '从未使用'}
         </p>
       </div>
-      {confirming ? (
-        <Button size="sm" variant="destructive" disabled={revoke.isPending} onClick={() => revoke.mutate(id)}>
-          确认撤销
-        </Button>
-      ) : (
-        <Button size="sm" variant="ghost" className="text-muted-foreground" onClick={() => setConfirming(true)}>
-          撤销
-        </Button>
-      )}
+      <ConfirmButton confirmLabel="确认撤销" warning={`撤销「${name}」后，用它的快捷指令或脚本将无法再推送消费，不能恢复`} onConfirm={() => revoke.mutate(id)} pending={revoke.isPending}>
+        撤销密钥
+      </ConfirmButton>
     </div>
   )
 }
@@ -134,8 +126,10 @@ export function ApiAccess() {
       <Panel className="divide-y overflow-hidden">
         {keys.data?.length ? (
           keys.data.map((k) => <KeyRow key={k.id} {...k} />)
+        ) : keys.data ? (
+          <p className="px-4 py-6 text-center text-sm text-muted-foreground">还没有密钥。创建后，快捷指令或脚本就能用它推送消费。</p>
         ) : (
-          <p className="px-4 py-6 text-center text-sm text-muted-foreground">{keys.isPending ? '加载中…' : '还没有密钥'}</p>
+          <QueryNote error={keys.error} className="px-4 py-6 text-center" />
         )}
       </Panel>
       <Docs origin={origin} />
@@ -157,7 +151,7 @@ export function ApiAccess() {
                 <DialogTitle>密钥已创建</DialogTitle>
                 <DialogDescription className="flex items-center gap-1.5 text-warning">
                   <TriangleAlert className="size-4" />
-                  密钥只显示这一次，关闭前请复制保存。
+                  密钥只显示这一次，关闭后无法再查看，请先复制保存。
                 </DialogDescription>
               </DialogHeader>
               <div className="min-w-0 space-y-4">
@@ -175,14 +169,14 @@ export function ApiAccess() {
             >
               <DialogHeader>
                 <DialogTitle>创建 API 密钥</DialogTitle>
-                <DialogDescription>起个名字，方便以后知道是哪里在用，比如“iPhone 快捷指令”。</DialogDescription>
+                <DialogDescription>起个名字，方便以后知道是哪里在用。</DialogDescription>
               </DialogHeader>
-              <Input autoFocus value={name} maxLength={40} onChange={(e) => setName(e.target.value)} placeholder="密钥名称" />
+              <Input autoFocus aria-label="密钥名称" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} placeholder="例如：iPhone 快捷指令" />
               {create.error && <p className="text-sm text-destructive">{create.error.message}</p>}
               <div className="flex justify-end">
                 <Button type="submit" disabled={!name.trim() || create.isPending}>
                   {create.isPending && <Spinner />}
-                  创建
+                  创建密钥
                 </Button>
               </div>
             </form>

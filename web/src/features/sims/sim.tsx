@@ -1,43 +1,34 @@
-import { Fragment, useEffect, type ReactNode } from 'react'
-import { Link, getRouteApi, useNavigate } from '@tanstack/react-router'
+import { Fragment, type ReactNode } from 'react'
+import { Link, Navigate, getRouteApi } from '@tanstack/react-router'
 import { ArrowLeft, Ellipsis, Pencil, Plus, PowerOff, RotateCcw } from 'lucide-react'
 import { CardChip } from '@/components/card-face'
 import { CopyButton } from '@/components/copy-button'
 import { useEditor } from '@/components/editor-context'
 import { RegionFlags, RegionLabel } from '@/components/flag'
-import { Panel, Section, StatusBadge, ToneBadge } from '@/components/page'
+import { DateStamp, Facts, Panel, Section, StatusBadge, ToneBadge } from '@/components/page'
 import { SimFace } from '@/components/sim-face'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import type { Sim, SimLog, SimLogKind } from '@/domain/model'
-import { activePlans, dataText, keepAdvice, keepState, keepStatus, keepText, logKindName, newestFirst, suggestedKind, type KeepState } from '@/domain/sims'
+import { modify, newestFirst, type Sim, type SimLog, type SimLogKind } from '@/domain/model'
+import { activePlans, dataText, keepAdvice, keepDeed, keepState, keepStatus, keepText, logKindName, simLabel, suggestedKind, type KeepState } from '@/domain/sims'
 import { useUpdate, useWallet } from '@/lib/api'
-import { daysUntil, formatDate, formatFullDate, formatShort, today } from '@/lib/dates'
+import { formatFullDate, formatShort, relativeDays, today } from '@/lib/dates'
 import { money } from '@/lib/money'
 import { formatPhone } from '@/lib/phone'
-import { cn } from '@/lib/utils'
+import { cn } from 'cn'
 
 const route = getRouteApi('/_app/sims/$simId')
-const actions: [SimLogKind, string][] = [['use', '记一次使用'], ['topup', '充值'], ['plan', '买套餐'], ['balance', '记余额']]
+const actions: [SimLogKind, string][] = [['use', '记一次使用'], ['topup', '记录充值'], ['plan', '记录买套餐'], ['balance', '记录当前余额']]
 
-function Facts({ sim }: { sim: Sim }) {
-  const facts: [string, ReactNode][] = [
+function SimFacts({ sim }: { sim: Sim }) {
+  const items: [string, ReactNode][] = [
     ['号码地区', <RegionLabel key="region" code={sim.region} />],
     ['形态', sim.form === 'esim' ? 'eSIM' : '实体卡'],
     ['余额币种', sim.currency],
-    ...(sim.device ? [['所在设备', sim.device] as [string, string]] : []),
-    ...(sim.iccid ? [['ICCID', sim.iccid] as [string, string]] : []),
   ]
-  return (
-    <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-3">
-      {facts.map(([k, v]) => (
-        <div key={k} className="min-w-0">
-          <dt className="text-xs text-muted-foreground">{k}</dt>
-          <dd className="tabular mt-0.5 truncate text-sm font-medium">{v}</dd>
-        </div>
-      ))}
-    </dl>
-  )
+  if (sim.device) items.push(['所在设备', sim.device])
+  if (sim.iccid) items.push(['SIM 卡编号（ICCID）', sim.iccid])
+  return <Facts items={items} />
 }
 
 function headline(sim: Sim, s: KeepState) {
@@ -47,11 +38,14 @@ function headline(sim: Sim, s: KeepState) {
     case 'none':
       return ['无需保号', '']
     case 'auto':
-      return [`${formatShort(s.next!)} 扣费`, `${daysUntil(s.next!)} 天后`]
+      return [`${formatShort(s.next!)} 扣费`, relativeDays(s.next!)]
     case 'unknown':
       return ['余额未知', s.next ? `下次扣费 ${formatShort(s.next)}` : '']
+    case 'grace':
+    case 'lost':
+      return [`${formatShort(s.deadline!)} 已到期`, `已过 ${-s.days!} 天`]
     default:
-      return [`${formatShort(s.deadline!)} 前`, s.days! >= 0 ? `还有 ${s.days} 天` : `已过 ${-s.days!} 天`]
+      return [`${formatShort(s.deadline!)} 前${keepDeed(sim.keep)}`, s.days ? `还有 ${s.days} 天` : '今天截止']
   }
 }
 
@@ -81,7 +75,7 @@ function KeepPanel({ sim, state }: { sim: Sim; state: KeepState }) {
           {b.amount !== null && (
             <span>
               余额 <span className="font-medium">{money(b.amount, sim.currency)}</span>
-              {state.covered !== null && <span className="text-muted-foreground"> · 够扣 {state.covered} 期</span>}
+              {state.covered !== null && <span className="text-muted-foreground"> · 余额够扣 {state.covered} 期</span>}
             </span>
           )}
           {state.next && state.phase !== 'auto' && state.phase !== 'unknown' && <span className="text-muted-foreground">下次扣费 {formatShort(state.next)}</span>}
@@ -113,7 +107,7 @@ function LogRow({ sim, log }: { sim: Sim; log: SimLog }) {
   const sign = log.kind === 'topup' ? '+' : log.fromBalance ? '−' : ''
   // How it was paid, then what a plan covers, then the rest.
   const parts: ReactNode[] = [
-    card ? <CardChip card={card} showBank={false} className="align-middle" /> : log.fromBalance ? '从余额扣' : log.kind !== 'balance' && '其他方式',
+    card ? <CardChip card={card} showBank={false} className="align-middle" /> : log.fromBalance ? '从余额扣' : log.kind !== 'balance' && '其他方式付款',
     log.regions.length > 0 && <RegionFlags codes={log.regions} className="align-middle" />,
     dataText(log.data),
     log.end && `${formatShort(log.start)} – ${formatShort(log.end)}`,
@@ -122,14 +116,11 @@ function LogRow({ sim, log }: { sim: Sim; log: SimLog }) {
   ].filter(Boolean)
   return (
     <button type="button" onClick={() => open({ kind: 'simlog', sim, log })} className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50">
-      <div className="tabular w-10 shrink-0 text-center leading-tight">
-        <div className="text-sm font-semibold">{formatDate(log.date, 'd')}</div>
-        <div className="text-[10px] text-muted-foreground">{formatDate(log.date, 'M月')}</div>
-      </div>
+      <DateStamp date={log.date} />
       <div className="min-w-0 flex-1">
         <p className="flex items-center gap-2 truncate text-sm font-medium">
           <ToneBadge tone={log.kind === 'balance' ? 'muted' : log.kind === 'topup' ? 'ok' : 'info'}>{logKindName[log.kind]}</ToneBadge>
-          <span className="truncate">{log.name || (log.kind === 'balance' ? '余额读数' : '')}</span>
+          <span className="truncate">{log.name || (log.kind === 'balance' ? '查询到的余额' : '')}</span>
         </p>
         <p className="mt-0.5 truncate text-xs text-muted-foreground">
           {parts.map((part, i) => (
@@ -151,21 +142,17 @@ export function SimPage() {
   const { simId } = route.useParams()
   const wallet = useWallet()
   const open = useEditor()
-  const navigate = useNavigate()
   const { update } = useUpdate()
   const sim = wallet.sims.find((s) => s.id === simId)
   // Deleting happens inside the edit dialog; leave the page once the number is gone.
-  useEffect(() => {
-    if (!sim) void navigate({ to: '/sims', replace: true })
-  }, [sim, navigate])
-  if (!sim) return null
+  if (!sim) return <Navigate to="/sims" replace />
   const state = keepState(sim)
   const plans = activePlans(sim)
   const cards = wallet.cards.filter((c) => sim.cardIds.includes(c.id))
   const payer = sim.keep.cardId ? wallet.cards.find((c) => c.id === sim.keep.cardId) : undefined
   const logs = newestFirst(sim.logs)
   const setClosed = (closed: string) =>
-    void update((w) => ({ ...w, sims: w.sims.map((s) => (s.id === sim.id ? { ...s, closed } : s)) }), closed ? '已标记停用，不再提醒保号' : '已恢复使用')
+    void update((w) => ({ ...w, sims: modify(w.sims, sim.id, (s) => ({ ...s, closed })) }), closed ? `已将「${simLabel(sim)}」标记为停用，不再提醒保号` : `已恢复使用「${simLabel(sim)}」`)
 
   return (
     <div className="space-y-8">
@@ -192,29 +179,29 @@ export function SimPage() {
             <div className="flex shrink-0 gap-2">
               <Button variant="outline" onClick={() => open({ kind: 'sim', sim })}>
                 <Pencil />
-                编辑
+                编辑手机卡
               </Button>
               <DropdownMenu>
-                <DropdownMenuTrigger render={<Button variant="outline" size="icon" aria-label="更多操作" />}>
+                <DropdownMenuTrigger render={<Button variant="outline" size="icon" aria-label="更多手机卡操作" />}>
                   <Ellipsis />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="min-w-44">
                   {sim.closed ? (
                     <DropdownMenuItem onClick={() => setClosed('')}>
                       <RotateCcw />
-                      恢复使用
+                      恢复为在用
                     </DropdownMenuItem>
                   ) : (
                     <DropdownMenuItem onClick={() => setClosed(today())}>
                       <PowerOff />
-                      标记停用
+                      标记为已停用
                     </DropdownMenuItem>
                   )}
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
           </div>
-          <Facts sim={sim} />
+          <SimFacts sim={sim} />
           {sim.note && <p className="rounded-2xl bg-muted/50 px-4 py-3 text-sm whitespace-pre-line text-muted-foreground">{sim.note}</p>}
         </div>
       </div>
@@ -247,7 +234,7 @@ export function SimPage() {
           <Panel className="space-y-4 p-5">
             {payer && (
               <div className="space-y-2">
-                <p className="text-xs text-muted-foreground">月租自动扣款</p>
+                <p className="text-xs text-muted-foreground">月租自动扣款的信用卡</p>
                 <Link to="/cards/$cardId" params={{ cardId: payer.id }} className="flex rounded-xl px-2 py-1.5 text-sm hover:bg-muted">
                   <CardChip card={payer} />
                 </Link>
@@ -287,7 +274,7 @@ export function SimPage() {
         action={
           <Button size="sm" variant="outline" onClick={() => open({ kind: 'simlog', sim })}>
             <Plus />
-            记一笔
+            添加记录
           </Button>
         }
       >
@@ -298,7 +285,7 @@ export function SimPage() {
             ))}
           </Panel>
         ) : (
-          <p className="text-sm text-muted-foreground">还没有记录。充值、买套餐、用一次（比如发条短信）都记一笔，保号截止日和余额会自动推算。</p>
+          <p className="text-sm text-muted-foreground">还没有记录。充值、买套餐、使用一次（比如发条短信）都可以添加一条，保号截止日和余额会自动推算。</p>
         )}
       </Section>
     </div>

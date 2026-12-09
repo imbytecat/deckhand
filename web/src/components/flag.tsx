@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { regionName } from '@/lib/regions'
-import { cn } from '@/lib/utils'
+import { cn } from 'cn'
 
 // country-flag-icons ships one SVG per region. Each one becomes its own asset, fetched the first time it is
 // shown and cached with the rest of the build, so the bundle only carries this table of URLs.
@@ -33,19 +33,21 @@ export function Flag({ code, title, className, fallback = null }: { code: string
 }
 
 /** A region's flag and name. */
-export function RegionLabel({ code, className }: { code: string; className?: string }) {
+export function RegionLabel({ code }: { code: string }) {
   return (
-    <span className={cn('inline-flex min-w-0 items-center gap-1.5', className)}>
+    <span className="inline-flex min-w-0 items-center gap-1.5">
       <Flag code={code} />
       <span className="truncate">{regionName(code)}</span>
     </span>
   )
 }
 
-/** The flags of several regions, e.g. where a roaming plan works; past `max`, the rest are counted. */
-export function RegionFlags({ codes, max = 6, className }: { codes: string[]; max?: number; className?: string }) {
+const maxFlags = 6
+
+/** The flags of several regions, e.g. where a roaming plan works; past six, the rest are counted. */
+export function RegionFlags({ codes, className }: { codes: string[]; className?: string }) {
   if (!codes.length) return null
-  const shown = codes.length > max ? codes.slice(0, max - 1) : codes
+  const shown = codes.length > maxFlags ? codes.slice(0, maxFlags - 1) : codes
   return (
     <span className={cn('inline-flex shrink-0 items-center gap-1', className)} role="img" aria-label={codes.map(regionName).join('、')}>
       {shown.map((code) => (

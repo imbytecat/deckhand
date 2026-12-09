@@ -11,70 +11,70 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import type { Anchor, Cadence, Card, PerkIcon, PerkSpec, PerkType } from '@/domain/model'
-import { cadenceName, periodAt, suggestIcon } from '@/domain/perks'
+import { anchors, cadences, logics, perkIconIds, perkTypes, type Anchor, type Cadence, type Card, type PerkIcon, type PerkSpec, type PerkType } from '@/domain/model'
+import { cadenceName, perkTypeName, periodAt, suggestIcon } from '@/domain/perks'
 import { today } from '@/lib/dates'
 import { amountInput, parseAmount } from '@/lib/money'
-import { cn } from '@/lib/utils'
+import { cn } from 'cn'
 
-const kinds: { type: PerkType; title: string; text: string }[] = [
-  { type: 'quota', title: '可用额度', text: '用一次少一次，如贵宾厅 6 次/年、打车 $10/月' },
-  { type: 'goal', title: '达标任务', text: '刷够笔数或金额，如年费刷免、首刷礼' },
-  { type: 'info', title: '保障与服务', text: '无需计数，如道路救援、航延险条款' },
+const kinds: { type: PerkType; text: string }[] = [
+  { type: 'quota', text: '用一次少一次，如贵宾厅 6 次/年、打车 $10/月' },
+  { type: 'goal', text: '刷够笔数或金额，如刷满免年费、首刷礼' },
+  { type: 'info', text: '无需计数，如道路救援、航延险条款' },
 ]
 const units = ['次', '笔', '晚', '张', '份']
-const cadences: Cadence[] = ['none', 'month', 'quarter', 'half', 'year']
 const nat = (s: string) => (/^\d{1,9}$/.test(s.trim()) ? Number(s) : null)
 
-const schema = z
+/** `template`: perks of a template belong to no card and have no required start. */
+const makeSchema = (template: boolean) =>
+  z
   .object({
-    type: z.enum(['quota', 'goal', 'info']),
-    name: z.string().trim().min(1, '请填写名称').max(80),
-    icon: z.string(),
+    type: z.enum(perkTypes),
+    name: z.string().trim().min(1, '请填写「名称」，例如 机场贵宾厅').max(240, '「名称」最多 240 个字'),
+    icon: z.enum(perkIconIds),
     cardIds: z.array(z.string()),
     measure: z.enum(['count', 'amount']),
     count: z.string(),
-    unit: z.string().trim().max(8),
+    unit: z.string().trim().max(48, '「单位」最多 48 个字'),
     amount: z.string(),
     currency: z.string(),
-    logic: z.enum(['any', 'all']),
-    cadence: z.enum(['none', 'month', 'quarter', 'half', 'year']),
-    anchor: z.enum(['calendar', 'card']),
+    logic: z.enum(logics),
+    cadence: z.enum(cadences),
+    anchor: z.enum(anchors),
     capOn: z.boolean(),
     capCount: z.string(),
-    capCadence: z.enum(['none', 'month', 'quarter', 'half', 'year']),
+    capCadence: z.enum(cadences),
     auto: z.boolean(),
     waivesFee: z.boolean(),
     minSpend: z.string(),
     value: z.string(),
     start: z.string(),
     end: z.string(),
-    notes: z.string().max(4000),
-    source: z.union([z.literal(''), z.url({ protocol: /^https?$/, message: '请输入 http(s) 链接' })]),
-    template: z.boolean(),
+    notes: z.string().max(12000, '「条款与使用方式」最多 12000 个字'),
+    source: z.union([z.literal(''), z.url({ protocol: /^https?$/, message: '「来源链接」要以 http:// 或 https:// 开头，例如 https://example.com/terms' })]),
   })
   .superRefine((v, ctx) => {
     const issue = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message })
-    if (!v.template && !v.cardIds.length) issue('cardIds', '至少选择一张卡')
-    if (!v.template && !v.start) issue('start', '请选择生效日期')
-    if (v.end && v.start && v.end < v.start) issue('end', '截止日期早于生效日期')
+    if (!template && !v.cardIds.length) issue('cardIds', '请至少选择一张「适用卡片」')
+    if (!template && !v.start) issue('start', '请选择「生效日期」')
+    if (v.end && v.start && v.end < v.start) issue('end', template ? '「截止日期」不能早于「活动开始」' : '「截止日期」不能早于「生效日期」')
     if (v.type === 'quota') {
-      if (v.measure === 'count' && !nat(v.count)) issue('count', '请输入次数')
-      if (v.measure === 'amount' && !parseAmount(v.amount, v.currency)) issue('amount', '请输入额度')
-      if (v.measure === 'count' && !v.unit) issue('unit', '请填写单位')
-      if (v.capOn && !(v.measure === 'count' ? nat(v.capCount) : parseAmount(v.capCount, v.currency))) issue('capCount', '请输入上限')
+      if (v.measure === 'count' && !nat(v.count)) issue('count', '请填写「每期可用」的次数，须为整数，例如 6')
+      if (v.measure === 'amount' && !parseAmount(v.amount, v.currency)) issue('amount', '请填写「每期额度」，例如 1000')
+      if (v.measure === 'count' && !v.unit) issue('unit', '请填写「单位」，例如 次')
+      if (v.capOn && !(v.measure === 'count' ? nat(v.capCount) : parseAmount(v.capCount, v.currency))) issue('capCount', '请填写「上限」，例如 6')
     }
     if (v.type === 'goal') {
       const c = v.count.trim() ? nat(v.count) : 0
       const a = v.amount.trim() ? parseAmount(v.amount, v.currency) : 0
-      if (c === null) issue('count', '请输入整数')
-      if (a === null) issue('amount', '金额格式不正确')
-      if (!c && !a) issue('count', '笔数和金额至少填一项')
-      if (v.minSpend.trim() && parseAmount(v.minSpend, v.currency) === null) issue('minSpend', '金额格式不正确')
+      if (c === null) issue('count', '「消费笔数」须为整数，例如 6')
+      if (a === null) issue('amount', '「消费金额」只能填数字，例如 10000')
+      if (!c && !a) issue('count', '「消费笔数」和「消费金额」至少填一项')
+      if (v.minSpend.trim() && parseAmount(v.minSpend, v.currency) === null) issue('minSpend', '「单笔至少」只能填数字，例如 100')
     }
-    if (v.value.trim() && parseAmount(v.value, v.currency) === null) issue('value', '金额格式不正确')
+    if (v.value.trim() && parseAmount(v.value, v.currency) === null) issue('value', '「每次约值」只能填数字，例如 200')
   })
-type Values = z.infer<typeof schema>
+type Values = z.infer<ReturnType<typeof makeSchema>>
 
 /** Default start: the first day of the current period, so this period's spending already counts. */
 function periodStart(cadence: Cadence, anchor: Anchor, cards: Card[]) {
@@ -100,7 +100,7 @@ export function PerkForm({
 }) {
   const fresh = !initial.name
   const form = useForm<Values>({
-    resolver: zodResolver(schema),
+    resolver: zodResolver(makeSchema(template)),
     defaultValues: {
       type: initial.type, name: initial.name, icon: initial.icon, cardIds: initial.cardIds,
       measure: initial.type === 'quota' && initial.amount > 0 ? 'amount' : 'count',
@@ -112,7 +112,7 @@ export function PerkForm({
       capCadence: initial.cap.cadence === 'none' && !initial.cap.count && !initial.cap.amount ? 'year' : initial.cap.cadence,
       auto: initial.auto, waivesFee: initial.waivesFee, minSpend: amountInput(initial.minSpend, initial.currency), value: amountInput(initial.value, initial.currency),
       start: initial.start || (template ? '' : periodStart(initial.cadence, initial.anchor, cards.filter((c) => initial.cardIds.includes(c.id)))),
-      end: initial.end, notes: initial.notes, source: initial.source, template,
+      end: initial.end, notes: initial.notes, source: initial.source,
     },
   })
   const v = useWatch({ control: form.control }) as Values
@@ -131,11 +131,12 @@ export function PerkForm({
   const submit = form.handleSubmit((x) => {
     const money = (s: string) => (s.trim() ? (parseAmount(s, x.currency) ?? 0) : 0)
     const quota = x.type === 'quota', goal = x.type === 'goal'
-    const count = quota ? (byCount ? (nat(x.count) ?? 0) : 0) : goal ? (nat(x.count) ?? 0) : 0
-    const amount = quota ? (byCount ? 0 : money(x.amount)) : goal ? money(x.amount) : 0
+    // A quota counts uses or an amount, never both; a goal can ask for either or both.
+    const count = goal || (quota && byCount) ? (nat(x.count) ?? 0) : 0
+    const amount = goal || (quota && !byCount) ? money(x.amount) : 0
     const capValue = quota && x.capOn ? (byCount ? (nat(x.capCount) ?? 0) : money(x.capCount)) : 0
     return onSubmit({
-      type: x.type, name: x.name.trim(), icon: x.icon as PerkIcon, cardIds: template ? [] : x.cardIds,
+      type: x.type, name: x.name.trim(), icon: x.icon, cardIds: template ? [] : x.cardIds,
       count, unit: x.unit || '次', amount, currency: allowed.includes(x.currency) ? x.currency : allowed[0],
       logic: x.logic,
       cadence: x.type === 'info' ? 'none' : x.cadence,
@@ -153,7 +154,7 @@ export function PerkForm({
       name="currency"
       render={({ field }) =>
         allowed.length <= 4 ? (
-          <ToggleGroup value={[field.value]} onValueChange={(x) => x[0] && field.onChange(x[0])} variant="outline" size="sm" spacing={0}>
+          <ToggleGroup value={[field.value]} onValueChange={(x) => x[0] && field.onChange(x[0])} size="sm" spacing={0}>
             {allowed.map((c) => (
               <ToggleGroupItem key={c} value={c} className="px-2.5">
                 {c}
@@ -194,7 +195,7 @@ export function PerkForm({
                     field.value === k.type ? 'border-primary bg-primary/[0.03] ring-1 ring-primary' : 'hover:bg-muted/60',
                   )}
                 >
-                  <div className="text-sm font-medium">{k.title}</div>
+                  <div className="text-sm font-medium">{perkTypeName[k.type].full}</div>
                   <div className="mt-1 text-xs leading-relaxed text-muted-foreground">{k.text}</div>
                 </button>
               ))}
@@ -205,10 +206,10 @@ export function PerkForm({
         <FormField label="名称" htmlFor="perk-name" error={errors.name?.message}>
           <div className="flex gap-2">
             <Popover>
-              <PopoverTrigger render={<button type="button" aria-label="选择图标" className="rounded-xl ring-offset-2 focus-visible:ring-2 focus-visible:ring-ring" />}>
-                <PerkGlyph icon={v.icon as PerkIcon} />
+              <PopoverTrigger render={<button type="button" aria-label="选择权益图标" className="rounded-xl ring-offset-2 focus-visible:ring-2 focus-visible:ring-ring" />}>
+                <PerkGlyph icon={v.icon} />
               </PopoverTrigger>
-              <PopoverContent className="w-auto p-2" align="start">
+              <PopoverContent className="w-auto p-2">
                 <div className="grid grid-cols-7 gap-1">
                   {(Object.keys(perkIcons) as PerkIcon[]).map((icon) => (
                     <button
@@ -229,7 +230,7 @@ export function PerkForm({
             </Popover>
             <Input
               id="perk-name"
-              placeholder={v.type === 'goal' ? '例如 年费刷免' : v.type === 'quota' ? '例如 机场贵宾厅' : '例如 道路救援'}
+              placeholder={v.type === 'goal' ? '例如 刷满 6 笔免年费' : v.type === 'quota' ? '例如 机场贵宾厅' : '例如 道路救援'}
               {...form.register('name', {
                 onChange: (e) => {
                   if (!iconTouched) form.setValue('icon', suggestIcon(e.target.value))
@@ -267,7 +268,7 @@ export function PerkForm({
               control={form.control}
               name="measure"
               render={({ field }) => (
-                <ToggleGroup value={[field.value]} onValueChange={(x) => x[0] && field.onChange(x[0])} variant="outline" size="sm" spacing={0}>
+                <ToggleGroup value={[field.value]} onValueChange={(x) => x[0] && field.onChange(x[0])} size="sm" spacing={0}>
                   <ToggleGroupItem value="count">按次数</ToggleGroupItem>
                   <ToggleGroupItem value="amount">按金额</ToggleGroupItem>
                 </ToggleGroup>
@@ -276,7 +277,7 @@ export function PerkForm({
             {byCount ? (
               <FormRow>
                 <FormField label="每期可用" htmlFor="count" error={errors.count?.message}>
-                  <Input id="count" inputMode="numeric" className="tabular" placeholder="6" {...form.register('count')} />
+                  <Input id="count" inputMode="numeric" className="tabular" placeholder="例如 6" {...form.register('count')} />
                 </FormField>
                 <FormField label="单位" error={errors.unit?.message}>
                   <div className="flex gap-1.5">
@@ -285,14 +286,14 @@ export function PerkForm({
                       name="unit"
                       render={({ field }) => (
                         <>
-                          <ToggleGroup value={[field.value]} onValueChange={(x) => x[0] && field.onChange(x[0])} variant="outline" size="sm" spacing={0}>
+                          <ToggleGroup value={[field.value]} onValueChange={(x) => x[0] && field.onChange(x[0])} size="sm" spacing={0}>
                             {units.map((u) => (
                               <ToggleGroupItem key={u} value={u} className="px-2.5">
                                 {u}
                               </ToggleGroupItem>
                             ))}
                           </ToggleGroup>
-                          <Input aria-label="自定义单位" value={units.includes(field.value) ? '' : field.value} onChange={(e) => field.onChange(e.target.value)} placeholder="其他" className="h-7 w-16" />
+                          <Input aria-label="自定义单位" value={units.includes(field.value) ? '' : field.value} onChange={(e) => field.onChange(e.target.value)} placeholder="如 间" className="h-7 w-16" />
                         </>
                       )}
                     />
@@ -309,7 +310,7 @@ export function PerkForm({
             )}
             {byCount && (
               <FormRow>
-                <FormField label="每次约值" htmlFor="value" error={errors.value?.message} hint="选填，用于估算这张卡的权益价值">
+                <FormField label="每次约值" htmlFor="value" error={errors.value?.message} hint="选填，每用一次大约值多少钱，用于统计这张卡的权益价值">
                   <Controller control={form.control} name="value" render={({ field }) => <MoneyInput id="value" value={field.value} onChange={field.onChange} currency={v.currency} placeholder="例如 200" />} />
                 </FormField>
                 <FormField label="计价币种">{currencyField}</FormField>
@@ -326,14 +327,14 @@ export function PerkForm({
               {v.capOn && (
                 <FormRow>
                   <FormField label="上限" htmlFor="cap" error={errors.capCount?.message}>
-                    <Input id="cap" inputMode="decimal" className="tabular" placeholder={byCount ? '6' : '1000'} {...form.register('capCount')} />
+                    <Input id="cap" inputMode="decimal" className="tabular" placeholder={byCount ? '例如 6' : '例如 1000'} {...form.register('capCount')} />
                   </FormField>
-                  <FormField label="上限周期">
+                  <FormField label="上限周期" hint="「累计」指整个有效期内合计">
                     <Controller
                       control={form.control}
                       name="capCadence"
                       render={({ field }) => (
-                        <ToggleGroup value={[field.value]} onValueChange={(x) => x[0] && field.onChange(x[0])} variant="outline" size="sm" spacing={0}>
+                        <ToggleGroup value={[field.value]} onValueChange={(x) => x[0] && field.onChange(x[0])} size="sm" spacing={0}>
                           <ToggleGroupItem value="year">每年</ToggleGroupItem>
                           <ToggleGroupItem value="half">半年</ToggleGroupItem>
                           <ToggleGroupItem value="none">累计</ToggleGroupItem>
@@ -355,7 +356,7 @@ export function PerkForm({
               </FormField>
               <FormField label="消费金额" htmlFor="goal-amount" error={errors.amount?.message}>
                 <div className="flex gap-2">
-                  <Controller control={form.control} name="amount" render={({ field }) => <MoneyInput id="goal-amount" value={field.value} onChange={field.onChange} currency={v.currency} placeholder="选填" />} />
+                  <Controller control={form.control} name="amount" render={({ field }) => <MoneyInput id="goal-amount" value={field.value} onChange={field.onChange} currency={v.currency} placeholder="例如 10000（选填）" />} />
                   {allowed.length > 1 && currencyField}
                 </div>
               </FormField>
@@ -365,7 +366,7 @@ export function PerkForm({
                 control={form.control}
                 name="logic"
                 render={({ field }) => (
-                  <ToggleGroup value={[field.value]} onValueChange={(x) => x[0] && field.onChange(x[0])} variant="outline" size="sm" spacing={0}>
+                  <ToggleGroup value={[field.value]} onValueChange={(x) => x[0] && field.onChange(x[0])} size="sm" spacing={0}>
                     <ToggleGroupItem value="any">达到任一即可</ToggleGroupItem>
                     <ToggleGroupItem value="all">两项都要达到</ToggleGroupItem>
                   </ToggleGroup>
@@ -390,7 +391,7 @@ export function PerkForm({
               <label className="flex items-center justify-between gap-3 rounded-2xl bg-muted/50 p-3 text-sm">
                 <span>
                   达成后免除年费
-                  <span className="block text-xs text-muted-foreground">标记兑现时，会同时把这张卡对应的年费记为“已减免”，年费页也会显示进度</span>
+                  <span className="block text-xs text-muted-foreground">点「标记兑现」时，会同时把这张卡对应的年费记为「已减免」，年费页也会显示进度</span>
                 </span>
                 <Controller
                   control={form.control}
@@ -423,14 +424,13 @@ export function PerkForm({
                   field.onChange(x[0])
                   resetStart(x[0] as Cadence, v.anchor)
                 }}
-                variant="outline"
                 size="sm"
                 spacing={0}
                 className="flex-wrap"
               >
                 {cadences.map((c) => (
                   <ToggleGroupItem key={c} value={c}>
-                    {c === 'none' ? '一次性' : cadenceName[c]}
+                    {cadenceName[c]}
                   </ToggleGroupItem>
                 ))}
               </ToggleGroup>
@@ -450,7 +450,6 @@ export function PerkForm({
                       field.onChange(x[0])
                       resetStart(v.cadence, x[0] as Anchor)
                     }}
-                    variant="outline"
                     size="sm"
                     spacing={0}
                   >
@@ -460,8 +459,8 @@ export function PerkForm({
                   <p className="text-xs text-muted-foreground">
                     {field.value === 'card'
                       ? chosen.some((c) => c.anniversary)
-                        ? '从卡片的“年费日 / 用卡年度起算”开始计算，每年同日重置。'
-                        : '所选卡片还没设置年费日，暂按生效日期起算；在卡片里设置后会自动对齐。'
+                        ? '从卡片「年费日」开始计算，每年同一天重置。'
+                        : '所选卡片还没设置「年费日」，暂按「生效日期」起算；在卡片里设置后会自动对齐。'
                       : '按自然日历重置，例如每年 1 月 1 日。'}
                   </p>
                 </div>
@@ -469,7 +468,7 @@ export function PerkForm({
             />
           )}
           <FormRow>
-            <FormField label={template ? '活动开始（选填）' : '生效日期'} error={errors.start?.message} hint={template ? undefined : '当期从这天开始计算'}>
+            <FormField label={template ? '活动开始（选填）' : '生效日期'} error={errors.start?.message} hint={template ? undefined : '从这天起统计使用和消费；周期类权益从这天所在的周期开始算'}>
               <Controller
                 control={form.control}
                 name="start"
@@ -496,11 +495,11 @@ export function PerkForm({
             <Textarea id="notes" rows={4} placeholder="资格、排除项、领取或理赔步骤…" {...form.register('notes')} />
           </FormField>
           <FormField label="来源链接" htmlFor="source" error={errors.source?.message}>
-            <Input id="source" type="url" placeholder="https://" {...form.register('source')} />
+            <Input id="source" type="url" placeholder="例如 https://example.com/terms" {...form.register('source')} />
           </FormField>
         </FormSection>
       </FormBody>
-      <FormFooter pending={pending} submitLabel={fresh ? '添加' : '保存'} onDelete={onDelete} deleteWarning={template ? undefined : '使用记录将一并删除'} />
+      <FormFooter pending={pending} submitLabel={fresh ? '添加权益' : '保存权益'} onDelete={onDelete} deleteLabel="删除权益" deleteWarning={template ? undefined : `将删除「${initial.name}」和它的全部使用记录，无法恢复`} />
     </form>
   )
 }

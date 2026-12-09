@@ -1,20 +1,18 @@
-import { useRef, useState } from 'react'
+import { useId } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { Download, FileUp, LayoutTemplate, LogOut, Plus } from 'lucide-react'
 import { toast } from 'sonner'
+import { z } from 'zod'
 import { NetworkBadge } from '@/components/card-face'
 import { useEditor } from '@/components/editor-context'
 import { Flag } from '@/components/flag'
 import { PageHeader, Panel, Section } from '@/components/page'
 import { CurrencySelect } from '@/components/pickers'
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
-  AlertDialogHeader, AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
-import { asWallet, walletSchema, type Wallet } from '@/domain/model'
 import { parseTemplates } from '@/domain/templates'
+import { useFilePicker } from '@/hooks/use-file-picker'
+import { LabelId } from '@/hooks/use-label-id'
 import { useAccount, useAuth, useUpdate, useWallet } from '@/lib/api'
 import { today } from '@/lib/dates'
 import { regionName } from '@/lib/regions'
@@ -29,83 +27,18 @@ function download(name: string, data: unknown) {
 }
 
 function Row({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
+  const id = useId()
   return (
     <div className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">
-        <p className="text-sm font-medium">{title}</p>
+        <p id={id} className="text-sm font-medium">
+          {title}
+        </p>
         {description && <p className="text-xs text-muted-foreground">{description}</p>}
       </div>
-      <div className="shrink-0">{children}</div>
-    </div>
-  )
-}
-
-/** Export the wallet as JSON, or replace it with an exported file after a confirmation. */
-function WalletBackup({ wallet }: { wallet: Wallet }) {
-  const { update, pending } = useUpdate()
-  const file = useRef<HTMLInputElement>(null)
-  const [restore, setRestore] = useState<{ name: string; wallet: Wallet } | null>(null)
-
-  async function read(f: File) {
-    try {
-      if (f.size > 20 * 1024 * 1024) throw new Error('文件超过 20 MB')
-      const raw: unknown = JSON.parse(await f.text())
-      const schema = (raw as { schema?: unknown } | null)?.schema
-      if (typeof schema !== 'number') throw new Error('这不是 Deckhand 导出的卡包文件')
-      if (schema < walletSchema) throw new Error('这是旧版本导出的卡包，只能恢复当前版本导出的文件')
-      if (schema > walletSchema) throw new Error('这是新版本导出的卡包，请先更新 Deckhand')
-      setRestore({ name: f.name, wallet: asWallet(raw) })
-    } catch (e) {
-      toast.error(e instanceof SyntaxError ? '不是有效的 JSON 文件' : (e as Error).message)
-    }
-  }
-
-  const w = restore?.wallet
-  return (
-    <div className="flex gap-2">
-      <Button size="sm" variant="ghost" onClick={() => file.current?.click()}>
-        <FileUp />
-        导入
-      </Button>
-      <Button size="sm" variant="outline" onClick={() => download(`deckhand-${today()}.json`, wallet)}>
-        <Download />
-        导出
-      </Button>
-      <input
-        ref={file}
-        type="file"
-        accept=".json,application/json"
-        className="hidden"
-        onChange={(e) => {
-          const f = e.target.files?.[0]
-          e.target.value = ''
-          if (f) void read(f)
-        }}
-      />
-      <AlertDialog open={!!restore} onOpenChange={(o) => !o && setRestore(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>用备份替换当前卡包？</AlertDialogTitle>
-            <AlertDialogDescription className="break-all">
-              {restore?.name} 里有 {w?.cards.length} 张信用卡、{w?.sims.length} 张手机卡、{w?.bills.length} 张账单、{w?.expenses.length} 笔消费、{w?.perks.length} 项权益和{' '}
-              {w?.templates.length} 个模板。当前卡包会被整个替换，无法撤销；需要的话先导出一份。
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>取消</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={pending}
-              onClick={() => {
-                if (!w) return
-                void update(() => w, '已从备份恢复卡包').then(() => setRestore(null), () => undefined)
-              }}
-            >
-              替换
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <div className="shrink-0">
+        <LabelId value={id}>{children}</LabelId>
+      </div>
     </div>
   )
 }
@@ -117,31 +50,33 @@ export function SettingsPage() {
   const { update } = useUpdate()
   const open = useEditor()
   const navigate = useNavigate()
-  const file = useRef<HTMLInputElement>(null)
 
   async function importFile(f: File) {
     try {
-      if (f.size > 4 * 1024 * 1024) throw new Error('文件超过 4 MB')
+      if (f.size > 4 * 1024 * 1024) throw new Error('模板文件超过 4 MB，请换一个更小的文件')
       const templates = parseTemplates(await f.text())
       await update((w) => ({ ...w, templates: [...w.templates, ...templates] }), `已导入 ${templates.length} 个模板`)
     } catch (e) {
-      toast.error(e instanceof SyntaxError ? '不是有效的 JSON 文件' : e instanceof Error && e.name === 'ZodError' ? '模板格式不正确' : (e as Error).message)
+      toast.error(e instanceof SyntaxError ? '文件内容无法识别，请选择 Deckhand 导出的 .json 文件' : e instanceof z.ZodError ? '这不是 Deckhand 导出的模板文件' : (e as Error).message)
     }
   }
 
+  const { pick, input } = useFilePicker('.json,application/json', (f) => void importFile(f))
+
   return (
     <>
-      <PageHeader title="设置" description="偏好、模板、API 和数据" />
+      <PageHeader title="设置" description="偏好、卡片模板、API 密钥和账户" />
       <div className="space-y-10">
         <Section title="偏好">
           <Panel className="divide-y">
-            <Row title="汇总币种" description="待还总额、本月消费等合计会折算成这个币种">
-              <CurrencySelect value={wallet.homeCurrency} onChange={(c) => void update((w) => ({ ...w, homeCurrency: c }), '已更新汇总币种')} className="w-52" />
+            <Row title="汇总币种" description="待还总额、本月消费等合计会按参考汇率折算成这个币种">
+              <CurrencySelect value={wallet.homeCurrency} onChange={(c) => void update((w) => ({ ...w, homeCurrency: c }), '汇总币种已更新')} className="w-52" />
             </Row>
             <Row title="分账" description="把副卡或代付的消费划给家人朋友，记下谁还欠你多少。关闭后数据会保留">
               <Switch
+                aria-label="开启分账"
                 checked={wallet.split.enabled}
-                onCheckedChange={(on) => void update((w) => ({ ...w, split: { ...w.split, enabled: on } }), on ? '已开启分账，导航里多了“分账”' : '已关闭分账')}
+                onCheckedChange={(on) => void update((w) => ({ ...w, split: { ...w.split, enabled: on } }), on ? '已开启分账，左侧导航里多了「分账」' : '已关闭分账')}
               />
             </Row>
           </Panel>
@@ -152,34 +87,24 @@ export function SettingsPage() {
           description="模板保存一款卡的资料和全部权益。添加同款卡时选用模板，权益会一并创建。"
           action={
             <div className="flex gap-2">
-              <Button size="sm" variant="ghost" onClick={() => file.current?.click()}>
+              <Button size="sm" variant="ghost" onClick={pick}>
                 <FileUp />
-                导入
+                导入模板
               </Button>
               {wallet.templates.length > 0 && (
                 <Button size="sm" variant="ghost" onClick={() => download(`deckhand-templates-${today()}.json`, wallet.templates)}>
                   <Download />
-                  导出
+                  导出模板
                 </Button>
               )}
               <Button size="sm" onClick={() => open({ kind: 'template' })}>
                 <Plus />
-                新建
+                新建模板
               </Button>
             </div>
           }
         >
-          <input
-            ref={file}
-            type="file"
-            accept=".json,application/json"
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0]
-              e.target.value = ''
-              if (f) void importFile(f)
-            }}
-          />
+          {input}
           {wallet.templates.length ? (
             <Panel className="divide-y overflow-hidden">
               {wallet.templates.map((t) => (
@@ -200,7 +125,7 @@ export function SettingsPage() {
                     variant="outline"
                     onClick={() => open({ kind: 'card', template: t, onSaved: (c) => void navigate({ to: '/cards/$cardId', params: { cardId: c.id } }) })}
                   >
-                    用它添加卡片
+                    用此模板添加卡片
                   </Button>
                 </div>
               ))}
@@ -208,19 +133,16 @@ export function SettingsPage() {
           ) : (
             <Panel className="flex flex-col items-center gap-2 px-6 py-10 text-center">
               <LayoutTemplate className="size-6 text-muted-foreground" />
-              <p className="text-sm text-muted-foreground">还没有模板。可以在卡片详情里“存为模板”，或导入别人分享的模板文件。</p>
+              <p className="text-sm text-muted-foreground">还没有模板。可以在卡片详情里点「存为模板」，或点右上角「导入模板」选择别人分享的模板文件。</p>
             </Panel>
           )}
         </Section>
 
         <ApiAccess />
 
-        <Section title="数据与账户">
+        <Section title="账户">
           <Panel className="divide-y">
-            <Row title="卡包备份" description="导出全部信用卡、手机卡、账单、消费和权益的 JSON 文件；换服务器或出错时，可以用它恢复">
-              <WalletBackup wallet={wallet} />
-            </Row>
-            <Row title={account.data?.email ?? ''} description="卡包保存在服务器上，在其他设备登录即可同步">
+            <Row title={account.data?.email ?? ''} description="数据保存在服务器上，在其他设备登录同一账户即可看到">
               <Button size="sm" variant="outline" onClick={() => signOut.mutate()}>
                 <LogOut />
                 退出登录

@@ -1,14 +1,14 @@
-import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowRight, HandCoins } from 'lucide-react'
 import { NetworkBadge } from '@/components/card-face'
-import { Panel, Section, ToneBadge } from '@/components/page'
+import { ConfirmButton } from '@/components/confirm-button'
+import { DateStamp, Panel, Section } from '@/components/page'
 import { Button } from '@/components/ui/button'
 import { balances, ledger } from '@/domain/split'
 import { memberId, useLinkActions, useSharedWithMe, type SharedLedger } from '@/lib/api'
-import { formatDate } from '@/lib/dates'
-import { money } from '@/lib/money'
-import { cn } from '@/lib/utils'
+import { money, moneySum } from '@/lib/money'
+import { cn } from 'cn'
+import { BalanceBlock } from './balance'
 
 /** The split helpers work on anything shaped like a wallet's expenses and split ledger; you are its only person. */
 const asWallet = (view: SharedLedger) => ({
@@ -18,11 +18,8 @@ const asWallet = (view: SharedLedger) => ({
 
 function SharedLedgerCard({ view }: { view: SharedLedger }) {
   const { leave } = useLinkActions()
-  const [confirming, setConfirming] = useState(false)
   const w = asWallet(view)
   const rows = balances(w).get(memberId) ?? []
-  const owed = rows.filter((b) => b.left > 0)
-  const paid = rows.filter((b) => b.paid > 0)
   const entries = ledger(w)
   const card = (id: string) => view.cards.find((c) => c.id === id)
   return (
@@ -30,29 +27,11 @@ function SharedLedgerCard({ view }: { view: SharedLedger }) {
       <div className="flex flex-wrap items-start gap-4 p-5">
         <div className="min-w-0 flex-1 space-y-1">
           <p className="truncate text-sm text-muted-foreground">{view.owner} 记给你的账</p>
-          <p className="pt-2 text-xs text-muted-foreground">你还欠 TA</p>
-          {owed.length ? (
-            owed.map((b, i) => (
-              <p key={b.currency} className={cn('tabular font-semibold tracking-tight', i === 0 ? 'text-3xl' : 'text-lg')}>
-                {money(b.left, b.currency)}
-              </p>
-            ))
-          ) : (
-            <div className="flex h-9 items-center">
-              <ToneBadge tone="ok">已结清</ToneBadge>
-            </div>
-          )}
-          {paid.length > 0 && <p className="tabular text-xs text-muted-foreground">已还 {paid.map((b) => money(b.paid, b.currency)).join(' + ')}</p>}
+          <BalanceBlock rows={rows} label="你还欠 TA" className="pt-2" />
         </div>
-        <Button
-          size="sm"
-          variant={confirming ? 'destructive' : 'ghost'}
-          className={cn(!confirming && 'text-muted-foreground')}
-          disabled={leave.isPending}
-          onClick={() => (confirming ? leave.mutate(view.id) : setConfirming(true))}
-        >
-          {confirming ? '确认不再查看' : '不再查看'}
-        </Button>
+        <ConfirmButton confirmLabel="确认不再查看" warning={`${view.owner} 划给你的账将不再显示在这里；对方的记录不受影响，要再看需对方重新邀请`} onConfirm={() => leave.mutate(view.id)} pending={leave.isPending}>
+          不再查看
+        </ConfirmButton>
       </div>
       {entries.length > 0 && (
         <div className="divide-y border-t">
@@ -60,10 +39,7 @@ function SharedLedgerCard({ view }: { view: SharedLedger }) {
             const c = e.kind === 'share' ? card(e.expense.cardId) : undefined
             return (
               <div key={e.key} className="flex items-center gap-3 px-5 py-3">
-                <div className="tabular w-10 shrink-0 text-center leading-tight">
-                  <div className="text-sm font-semibold">{formatDate(e.date, 'd')}</div>
-                  <div className="text-[10px] text-muted-foreground">{formatDate(e.date, 'M月')}</div>
-                </div>
+                <DateStamp date={e.date} />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium">{e.kind === 'share' ? e.expense.name : '你已还款'}</p>
                   {c && (
@@ -78,7 +54,7 @@ function SharedLedgerCard({ view }: { view: SharedLedger }) {
                     {e.kind === 'settlement' ? '−' : ''}
                     {money(e.amount, e.currency)}
                   </p>
-                  {e.kind === 'share' && e.amount < e.expense.settled && <p className="tabular text-xs text-muted-foreground">共 {money(e.expense.settled, e.currency)}</p>}
+                  {e.kind === 'share' && e.amount < e.expense.settled && <p className="tabular text-xs text-muted-foreground">该笔消费共 {money(e.expense.settled, e.currency)}</p>}
                 </div>
               </div>
             )
@@ -90,12 +66,12 @@ function SharedLedgerCard({ view }: { view: SharedLedger }) {
 }
 
 /** Ledgers other accounts share with you, read-only. */
-export function SharedLedgers() {
+export function SharedLedgers({ className }: { className?: string }) {
   const shared = useSharedWithMe()
   const views = shared.data ?? []
   if (!views.length) return null
   return (
-    <Section title="别人记给我的账" description="对方划给你的消费和你的还款，由对方维护，这里只能查看">
+    <Section className={className} title="别人记给我的账" description="对方划给你的消费和你的还款，由对方维护，这里只能查看">
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {views.map((v) => (
           <SharedLedgerCard key={v.id} view={v} />
@@ -122,7 +98,7 @@ export function SharedSummary() {
         {owing.map((o) => (
           <p key={o.id} className="truncate">
             你还欠 <span className="font-medium">{o.owner}</span>{' '}
-            <span className="tabular font-semibold">{o.left.map((b) => money(b.left, b.currency)).join(' + ')}</span>
+            <span className="tabular font-semibold">{moneySum(o.left.map((b) => [b.currency, b.left]))}</span>
           </p>
         ))}
       </div>

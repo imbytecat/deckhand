@@ -5,8 +5,9 @@ import { zhCN } from 'date-fns/locale'
 import { CircleCheck, Database, Download, Info, Mail, TriangleAlert, UserCheck, Users, type LucideIcon } from 'lucide-react'
 import { PageHeader, Panel, Section } from '@/components/page'
 import { Button } from '@/components/ui/button'
+import { daysUntil, fromUnix } from '@/lib/dates'
 import { useAdminSystem, useAdminUsers, useSiteSettings, type AdminSystem, type SiteSettingsView } from '@/lib/api'
-import { cn } from '@/lib/utils'
+import { cn } from 'cn'
 
 function Stat({ icon: Icon, label, value, hint }: { icon: LucideIcon; label: string; value: ReactNode; hint?: string }) {
   return (
@@ -97,16 +98,16 @@ export function AdminOverviewPage() {
   const system = useAdminSystem()
   const list = users.data ?? []
   const admins = list.filter((u) => u.admin).length
-  const active = list.filter((u) => u.lastSeen > 0).length
+  const active = list.filter((u) => u.lastSeen > 0 && daysUntil(fromUnix(u.lastSeen)) >= -30).length
   const error = users.error ?? settings.error ?? system.error
   return (
     <>
       <PageHeader title="概览" description="站点的用户、设置和运行状态" />
       <div className="space-y-10">
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <Stat icon={Users} label="用户" value={users.data ? list.length : '—'} hint={users.data ? `${admins} 位管理员` : undefined} />
-          <Stat icon={UserCheck} label="近 30 天登录" value={users.data ? active : '—'} />
-          <Stat icon={Database} label="数据库" value={system.data ? bytes(system.data.databaseBytes) : '—'} hint="记得定期备份" />
+          <Stat icon={Users} label="用户总数" value={users.data ? list.length : '—'} hint={users.data ? `${admins} 位管理员` : undefined} />
+          <Stat icon={UserCheck} label="近 30 天登录过的用户" value={users.data ? active : '—'} />
+          <Stat icon={Database} label="数据库" value={system.data ? bytes(system.data.databaseBytes) : '—'} hint="记得定期下载备份" />
           <Stat icon={Mail} label="邮件" value={settings.data ? (settings.data.mailReady ? '已启用' : '未配置') : '—'} />
         </div>
         {error && <p className="text-sm text-destructive">{error.message}</p>}
@@ -122,7 +123,7 @@ export function AdminOverviewPage() {
         {system.data && (
           <Section
             title="系统"
-            description="所有数据都在一个 SQLite 文件里。备份是一致性快照，包含所有用户的数据和邮件设置，请妥善保管。"
+            description="备份是一个 .tar.gz：数据库快照（所有用户的数据和邮件设置）加上全部卡面和图标图片，服务运行时也能下载，请妥善保管。恢复时停止服务，解压到一个空目录，再把 DECKHAND_DB 指向其中的 deckhand.db。"
             action={
               <Button size="sm" variant="outline" render={<a href="/api/admin/backup" download />}>
                 <Download />

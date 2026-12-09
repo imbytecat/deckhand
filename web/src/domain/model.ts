@@ -20,7 +20,7 @@ export const themes: { id: Theme; name: string }[] = [
 export const lightThemes = new Set<Theme>(['titanium', 'champagne', 'sakura'])
 
 export type FeeOutcome = 'paid' | 'waived' | 'points'
-export type FeeRecord = { date: string; outcome: FeeOutcome; amount: number }
+export type FeeRecord = { date: ISODate; outcome: FeeOutcome; amount: number }
 
 export type Card = {
   id: string
@@ -32,7 +32,7 @@ export type Card = {
   currencies: string[]
   last4: string
   theme: Theme
-  /** Catalog design id, or a personal JPEG thumbnail; never both. */
+  /** The card's picture, served at `/api/images/<content hash>.webp`; '' shows the plain theme. */
   image: string
   statementDay: number
   /** `day`: fixed day of month; `after`: N days after the statement date. */
@@ -41,7 +41,7 @@ export type Card = {
   /** Annual fee in minor units of the primary currency; `null` when unknown. */
   fee: number | null
   /** Card-year start / annual fee date. Only month and day recur. */
-  anniversary: string
+  anniversary: ISODate
   feeNote: string
   /** Outcome per annual fee occurrence, keyed by the occurrence date. */
   feeLog: FeeRecord[]
@@ -54,23 +54,23 @@ export type Bill = {
   cardId: string
   currency: string
   amount: number
-  statement: string
-  due: string
+  statement: ISODate
+  due: ISODate
   paid: boolean
-  paidOn: string
+  paidOn: ISODate
 }
 
 export type Expense = {
   id: string
   cardId: string
   name: string
-  date: string
+  date: ISODate
   from: string
   to: string
   original: number
   settled: number
   rate: string
-  rateDate: string
+  rateDate: ISODate
   source: 'same' | 'manual' | 'market'
   /** Set on expenses pushed through the API: the caller's id (repeats are ignored) or `api-<id>`. */
   ref?: string
@@ -83,7 +83,7 @@ export const personColors: PersonColor[] = ['rose', 'amber', 'emerald', 'sky', '
 export type Person = { id: string; name: string; color: PersonColor }
 export type Share = { personId: string; amount: number }
 /** Money a person paid back. */
-export type Settlement = { id: string; personId: string; date: string; currency: string; amount: number; note: string }
+export type Settlement = { id: string; personId: string; date: ISODate; currency: string; amount: number; note: string }
 /** Optional cost-sharing ledger, e.g. for a supplementary card held by someone else. */
 type Split = { enabled: boolean; people: Person[]; settlements: Settlement[] }
 
@@ -92,12 +92,17 @@ type Split = { enabled: boolean; people: Person[]; settlements: Settlement[] }
  * goal  — a target you reach by spending (fee waiver, welcome offer)
  * info  — coverage or service with nothing to count (roadside assistance)
  */
-export type PerkType = 'quota' | 'goal' | 'info'
-export type Cadence = 'none' | 'month' | 'quarter' | 'half' | 'year'
-export type Anchor = 'calendar' | 'card'
-export type PerkIcon =
-  | 'lounge' | 'flight' | 'hotel' | 'dining' | 'ride' | 'travel' | 'insurance'
-  | 'health' | 'gift' | 'cashback' | 'points' | 'fee' | 'shopping' | 'other'
+export const perkTypes = ['quota', 'goal', 'info'] as const
+export type PerkType = (typeof perkTypes)[number]
+export const cadences = ['none', 'month', 'quarter', 'half', 'year'] as const
+export type Cadence = (typeof cadences)[number]
+export const anchors = ['calendar', 'card'] as const
+export type Anchor = (typeof anchors)[number]
+export const logics = ['any', 'all'] as const
+export const perkIconIds = [
+  'lounge', 'flight', 'hotel', 'dining', 'ride', 'travel', 'insurance', 'health', 'gift', 'cashback', 'points', 'fee', 'shopping', 'other',
+] as const
+export type PerkIcon = (typeof perkIconIds)[number]
 
 export type PerkSpec = {
   type: PerkType
@@ -109,7 +114,7 @@ export type PerkSpec = {
   amount: number
   currency: string
   /** goal with both targets: reach either (`any`) or both (`all`). */
-  logic: 'any' | 'all'
+  logic: (typeof logics)[number]
   cadence: Cadence
   anchor: Anchor
   /** Outer limit for quotas, e.g. 2 a month but at most 6 a year. Zeros mean none. */
@@ -124,10 +129,10 @@ export type PerkSpec = {
   value: number
   notes: string
   source: string
-  start: string
-  end: string
+  start: ISODate
+  end: ISODate
 }
-export type PerkLog = { id: string; date: string; count: number; amount: number; note: string; done: boolean }
+export type PerkLog = { id: string; date: ISODate; count: number; amount: number; note: string; done: boolean }
 export type Perk = PerkSpec & { id: string; cardIds: string[]; excluded: string[]; logs: PerkLog[] }
 
 export type Template = {
@@ -223,11 +228,6 @@ export type Wallet = {
   split: Split
 }
 
-export const emptyWallet = (): Wallet => ({
-  schema: walletSchema, homeCurrency: 'CNY', cards: [], sims: [], bills: [], expenses: [], perks: [], templates: [],
-  split: { enabled: false, people: [], settlements: [] },
-})
-
 /** Raised for a wallet written by another version of Deckhand; reloading the page brings the matching one. */
 export class SchemaError extends Error {
   constructor() {
@@ -289,6 +289,25 @@ export const outcomeName: Record<FeeOutcome, string> = { waived: '已减免', pa
 /** Replaces an item with the same id, or appends it. */
 export function upsert<T extends { id: string }>(rows: T[], item: T) {
   return rows.some((r) => r.id === item.id) ? rows.map((r) => (r.id === item.id ? item : r)) : [...rows, item]
+}
+
+/** Applies `change` to the row with this id. */
+export const modify = <T extends { id: string }>(rows: T[], id: string, change: (row: T) => T) => rows.map((r) => (r.id === id ? change(r) : r))
+
+/** Expenses newest first. */
+/** Rows newest first; of those on one day, the one recorded last comes first, as every list keeps rows in the order they were added. */
+export const newestFirst = <T extends { date: string }>(rows: T[]) => rows.toReversed().sort((a, b) => b.date.localeCompare(a.date))
+
+/** How an amount was booked on the card account: unconverted, at the bank's own figure, or at the reference rate. */
+export type Booking = Pick<Expense, 'settled' | 'rate' | 'rateDate' | 'source'>
+
+/** An expense as entered in a form; `prev` is the saved one being edited, which keeps its id and API reference. */
+export function expenseFrom(
+  prev: Expense | undefined,
+  entry: Pick<Expense, 'cardId' | 'name' | 'date' | 'from' | 'to' | 'original'> & { booking: Booking; shares?: Share[] },
+): Expense {
+  const { booking, shares, ...fields } = entry
+  return { ...(prev?.ref && { ref: prev.ref }), id: prev?.id ?? uid(), ...fields, ...booking, ...(shares && { shares }) }
 }
 
 /** Removes a card with its bills, expenses and any perk it no longer shares with another card. */

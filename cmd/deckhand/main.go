@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -14,7 +15,6 @@ import (
 	"syscall"
 	"time"
 
-	"deckhand/internal/cache"
 	"deckhand/internal/fx"
 	"deckhand/internal/media"
 	"deckhand/internal/server"
@@ -73,11 +73,17 @@ func main() {
 	if addr == "" {
 		addr = "127.0.0.1:8080"
 	}
-	// These live next to the database: catalogs fetched from the icon site, so they keep working
-	// while that site does not, and the pictures of cards, which the wallets only point at.
-	copies := cache.Open(filepath.Join(filepath.Dir(path), "cache"), cache.DefaultMaxBytes)
-	faces := media.Open(filepath.Join(filepath.Dir(path), "images"))
-	handler := server.New(server.Config{DB: db, Secure: os.Getenv("DECKHAND_SECURE_COOKIE") == "1", Version: version, Cache: copies, Faces: faces})
+	proxies, err := trustedProxies(os.Getenv("DECKHAND_TRUSTED_PROXY"))
+	if err != nil {
+		fatal("DECKHAND_TRUSTED_PROXY", err)
+	}
+	// Card faces and carrier icons live next to the database; the wallets only point at them.
+	images, err := media.Open(filepath.Join(filepath.Dir(path), "images"))
+	if err != nil {
+		fatal("open images", err)
+	}
+	handler := server.New(server.Config{DB: db, Secure: os.Getenv("DECKHAND_SECURE_COOKIE") == "1", Version: version, Images: images, TrustedProxies: proxies})
+	// Uploads and backups extend their own deadlines; everything else is a small JSON exchange.
 	httpServer := http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 16384}
 
 	// Finish in-flight requests on SIGINT/SIGTERM before the database closes.
@@ -98,6 +104,28 @@ func main() {
 		fatal("serve", err)
 	}
 	slog.Info("Deckhand stopped")
+}
+
+// trustedProxies reads a comma-separated list of proxy addresses or CIDR ranges.
+func trustedProxies(list string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, item := range strings.Split(list, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(item); err == nil {
+			out = append(out, p.Masked())
+			continue
+		}
+		ip, err := netip.ParseAddr(item)
+		if err != nil {
+			return nil, fmt.Errorf("%q 不是 IP 地址或网段（例如 127.0.0.1 或 10.0.0.0/8）", item)
+		}
+		ip = ip.Unmap()
+		out = append(out, netip.PrefixFrom(ip, ip.BitLen()))
+	}
+	return out, nil
 }
 
 func fatal(msg string, err error) {

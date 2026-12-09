@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
-import { card, expense, log, perk, sim, wallet } from './fixtures'
-import { SchemaError, asWallet, emptyWallet, removeCard, removeExpense, removeSimLog } from './model'
+import { card, emptyWallet, expense, log, perk, sim, wallet } from './fixtures'
+import { SchemaError, asWallet, removeCard, removeExpense, removeSimLog } from './model'
 
 describe('wallet', () => {
   test('only a wallet of the current schema is accepted', () => {

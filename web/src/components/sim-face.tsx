@@ -5,7 +5,7 @@ import { lightThemes, type Sim } from '@/domain/model'
 import { simLabel } from '@/domain/sims'
 import { formatPhone } from '@/lib/phone'
 import { regionName } from '@/lib/regions'
-import { cn } from '@/lib/utils'
+import { cn } from 'cn'
 
 type Face = Pick<Sim, 'carrier' | 'name' | 'number' | 'region' | 'form' | 'theme' | 'icon'>
 

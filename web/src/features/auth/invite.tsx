@@ -4,7 +4,8 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { useAccount, useAuth, useInvite, useLinkActions } from '@/lib/api'
-import { AuthFrame, SignInForm } from './login'
+import { AuthFrame } from './frame'
+import { SignInForm } from './login'
 
 /** Opened from a split invite link; works signed out, and lets the holder sign up even when registration is closed. */
 export function InvitePage() {
@@ -33,7 +34,7 @@ export function InvitePage() {
             <p className="text-sm text-muted-foreground">{info.error.message}</p>
           </div>
           <Button variant="outline" render={<Link to="/" />}>
-            打开卡组
+            打开 Deckhand 首页
           </Button>
         </div>
       </AuthFrame>
@@ -47,7 +48,7 @@ export function InvitePage() {
             <HandCoins className="size-5" />
           </span>
           <h1 className="text-2xl font-semibold tracking-tight break-all">{owner} 邀请你查看分账</h1>
-          <p className="text-sm text-muted-foreground">接受后，你可以在自己的账户里查看 TA 划给你的消费、你的还款和待还金额；TA 看不到你的卡包。</p>
+          <p className="text-sm text-muted-foreground">接受后，你可以在自己的账户里查看 TA 划给你的消费、你的还款和待还金额；TA 看不到你的其他数据。</p>
         </div>
         {account.data ? (
           <div className="space-y-3">
@@ -59,17 +60,17 @@ export function InvitePage() {
               onClick={() =>
                 accept.mutate(token, {
                   onSuccess: () => {
-                    toast.success('已接受，可以在「分账」里查看')
+                    toast.success('已接受邀请，可以在「分账」里查看')
                     void navigate({ to: '/split', replace: true })
                   },
                 })
               }
             >
               {accept.isPending && <Spinner />}
-              以 {account.data.email} 接受
+              用 {account.data.email} 接受邀请
             </Button>
             <Button variant="ghost" className="w-full text-muted-foreground" disabled={signOut.isPending} onClick={() => signOut.mutate()}>
-              换个账户
+              退出并换个账户
             </Button>
           </div>
         ) : (

@@ -3,7 +3,7 @@ import { Ellipsis, KeyRound, Search, ShieldCheck, ShieldOff, Trash2, UserPlus } 
 import { toast } from 'sonner'
 import { z } from 'zod'
 import { OneTimeLinkBox } from '@/components/one-time-link'
-import { PageHeader, Panel, ToneBadge } from '@/components/page'
+import { PageHeader, Panel, QueryNote, ToneBadge } from '@/components/page'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle,
@@ -17,7 +17,7 @@ import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Spinner } from '@/components/ui/spinner'
 import { linkURL, useAccount, useAdminActions, useAdminUsers, useSiteSettings, type AdminUser, type OneTimeLink } from '@/lib/api'
-import { relativeDays, toISO } from '@/lib/dates'
+import { fromUnix, relativeDays } from '@/lib/dates'
 
 type Pending = 'reset' | 'delete' | 'demote'
 
@@ -51,7 +51,7 @@ function UserRow({ user, self, mail }: { user: AdminUser; self: boolean; mail: b
     },
   }
   const current = pending && confirm[pending]
-  const seen = user.lastSeen ? `${relativeDays(toISO(new Date(user.lastSeen * 1000)))}登录` : '30 天内没有登录'
+  const seen = user.lastSeen ? `${relativeDays(fromUnix(user.lastSeen))}登录` : '从未登录'
   return (
     <div className="flex items-center gap-3 px-4 py-3">
       <Avatar className="size-8 rounded-lg">
@@ -66,7 +66,7 @@ function UserRow({ user, self, mail }: { user: AdminUser; self: boolean; mail: b
       </div>
       {user.admin && <ToneBadge tone="info">管理员</ToneBadge>}
       <DropdownMenu>
-        <DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label={`管理 ${user.email}`} />}>
+        <DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label={`管理用户 ${user.email}`} />}>
           <Ellipsis />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-40">
@@ -193,7 +193,7 @@ function CreateUser({ mail }: { mail: boolean }) {
               <DialogFooter>
                 <Button type="submit" disabled={!valid || createUser.isPending}>
                   {createUser.isPending && <Spinner />}
-                  创建
+                  创建用户
                 </Button>
               </DialogFooter>
             </form>
@@ -223,7 +223,7 @@ export function AdminUsersPage() {
             <InputGroupAddon>
               <Search />
             </InputGroupAddon>
-            <InputGroupInput placeholder="搜索邮箱" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <InputGroupInput placeholder="按邮箱搜索，如 name@example.com" value={query} onChange={(e) => setQuery(e.target.value)} />
           </InputGroup>
         )}
         <Panel className="divide-y overflow-hidden">
@@ -234,10 +234,10 @@ export function AdminUsersPage() {
               <p className="px-4 py-6 text-center text-sm text-muted-foreground">没有匹配的用户</p>
             )
           ) : (
-            <p className="px-4 py-6 text-center text-sm text-muted-foreground">{users.isError ? users.error.message : '加载中…'}</p>
+            <QueryNote error={users.error} className="px-4 py-6 text-center" />
           )}
         </Panel>
-        {users.data && <p className="text-xs text-muted-foreground">共 {users.data.length} 个账户。“最近登录”只统计 30 天内。</p>}
+        {users.data && <p className="text-xs text-muted-foreground">共 {users.data.length} 个账户</p>}
       </div>
     </>
   )

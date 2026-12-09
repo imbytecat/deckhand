@@ -18,14 +18,14 @@ export function ConversionPanel({ conversion: c, from, to, actual, onActual }: {
     <div className="space-y-3 rounded-2xl bg-muted/50 p-4">
       <div className="flex items-center gap-2 text-sm">
         <ArrowRightLeft className="size-4 text-muted-foreground" />
-        <span className="text-muted-foreground">折合 {to}</span>
+        <span className="text-muted-foreground">折合入账 {to}</span>
         <span className="tabular ml-auto font-medium">
           {c.manual !== null && actual.trim() ? money(c.manual, to) : Number.isFinite(c.estimate) ? '≈ ' + money(c.estimate, to) : c.fetching ? <Spinner /> : '—'}
         </span>
       </div>
       <p className="text-xs text-muted-foreground">
         {c.marketRate
-          ? `参考汇率 1 ${from} = ${c.marketRate} ${to}（${c.quoteDate}，Frankfurter）`
+          ? `参考汇率 1 ${from} = ${c.marketRate} ${to}（${c.quoteDate}，来自 Frankfurter）`
           : c.fetching ? '正在查询当天汇率…' : '该币种暂无参考汇率，请填写实际入账金额。'}
       </p>
       <FormField

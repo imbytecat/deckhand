@@ -56,7 +56,7 @@ func TestPasswordAndDeletion(t *testing.T) {
 	// A linked member's view disappears with the owner's account.
 	other := client()
 	call(other, "/api/register", `{"email":"fam@example.test","password":"fam-password"}`, 200)
-	if _, err = db.Exec("INSERT INTO split_links(owner_id,person_id,email,member_id,created) VALUES(1,'fam','fam@example.test',2,0)"); err != nil {
+	if _, err = db.Exec("INSERT INTO split_links(owner_id,person_id,email,member_id) VALUES(1,'fam','fam@example.test',2)"); err != nil {
 		t.Fatal(err)
 	}
 	call(laptop, "/api/me/delete", `{"password":"old-password"}`, 403)

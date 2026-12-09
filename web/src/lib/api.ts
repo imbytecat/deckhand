@@ -52,6 +52,7 @@ const accountQuery = queryOptions({
       throw e
     }
   },
+  // An open page picks up changes made on another device, and notices a session that has ended.
   refetchInterval: 30_000,
 })
 
@@ -94,15 +95,31 @@ export function useUpdate() {
       if (message) toast.success(message)
     },
     onError: (e) => {
-      if (e instanceof APIError && (e.status === 409 || e.status === 401)) void client.invalidateQueries({ queryKey: ['account'] })
+      // Signed out, saved elsewhere, or signed in as someone else: show what the server now holds.
+      if (e instanceof APIError && [401, 409, 412].includes(e.status)) void client.invalidateQueries({ queryKey: ['account'] })
       toast.error(e.message)
     },
   })
   return {
     pending: mutation.isPending,
-    /** Resolves when saved; rejects (after a toast) when the server refuses. */
-    update: (change: (w: Wallet) => Wallet, message?: string) => mutation.mutateAsync({ change, message }),
+    /** Resolves `true` once saved, `false` after the error toast when the server refuses; it never rejects. */
+    update: (change: (w: Wallet) => Wallet, message?: string) =>
+      mutation.mutateAsync({ change, message }).then(
+        () => true,
+        () => false,
+      ),
   }
+}
+
+/** `update` for a form: `onDone` runs only when the change was saved, so a refused save keeps the form open. */
+export function useSave(onDone: () => void) {
+  const { update, pending } = useUpdate()
+  const save = async (change: (w: Wallet) => Wallet, message: string) => {
+    const saved = await update(change, message)
+    if (saved) onDone()
+    return saved
+  }
+  return { save, pending }
 }
 
 /** Drops cached per-account data (keys, links, shared ledgers) when the signed-in account changes. */
@@ -181,7 +198,7 @@ export function useInHome(totals: Map<string, number>, home: string) {
   return { total, foreign, missing, pending: foreign && rates.isPending }
 }
 
-type Quote = { base: string; quote: string; date: string; rate: number }
+type Quote = { date: string; rate: number }
 /**
  * Reference rates, stored by the server so they keep working when the rate service is down. Past
  * dates never change; today's quote is refreshed by the server, so a session can keep it.
@@ -198,18 +215,18 @@ export function useRates(base: string, date: string, enabled = true) {
 
 export type ArtHit = { id: string; version: string; title: string; issuer: string }
 /** Card art in the CardArt gallery, matching what was typed. An empty list is a normal answer. */
-export function useArtSearch(query: string, enabled = true) {
+export function useArtSearch(query: string) {
   return useQuery({
     queryKey: ['art', query.trim().toLowerCase()],
     queryFn: () => request<ArtHit[]>('art?' + new URLSearchParams({ q: query.trim() })),
-    enabled: enabled && query.trim().length > 1,
+    enabled: query.trim().length > 1,
     staleTime: 10 * 60 * 1000,
     retry: false,
     placeholderData: keepPreviousData,
   })
 }
 
-/** Where the picker shows a preview, and where the saved copy of a picked art is served. */
+/** Where the picker shows a gallery design before it is picked. */
 export const artPreviewURL = (hit: Pick<ArtHit, 'id' | 'version'>) => `/api/art/${hit.id}/${hit.version}/preview`
 
 /**
@@ -239,13 +256,6 @@ export function useUploadFace() {
 }
 
 export type CarrierIcon = { icon: string; name: string }
-
-/** Saves the operator icon the user picked as a local copy, so the number keeps it. */
-export function useKeepCarrierIcon() {
-  return useMutation({
-    mutationFn: (icon: string) => request<unknown>('carriers/icons/' + icon, { method: 'PUT' }).catch(() => null),
-  })
-}
 
 /** Operator icons for a region from the server's catalog proxy, best match for `name` first. */
 export function useCarrierIcons(region: string, name: string, enabled = true) {
@@ -298,16 +308,19 @@ export const useSplitLinks = (enabled = true) =>
 export const useSharedWithMe = () =>
   useQuery({ queryKey: ['shared'], queryFn: () => request<SharedLedger[]>('me/split/shared'), refetchInterval: 30_000 })
 
+/** Whether the split page is worth showing: the feature is on, or someone shares their ledger with you. */
+export function useShowSplit() {
+  const wallet = useWallet()
+  const shared = useSharedWithMe()
+  return wallet.split.enabled || !!shared.data?.length
+}
+
 /** Who sent an invite link; works signed out. */
 export const useInvite = (token: string) =>
   useQuery({ queryKey: ['invite', token], queryFn: () => request<Invite>(`invites/${token}`), retry: false, staleTime: Infinity })
 
 export function useLinkActions() {
   const client = useQueryClient()
-  const done = (key: string, message: string) => () => {
-    void client.invalidateQueries({ queryKey: [key] })
-    toast.success(message)
-  }
   const onError = (e: Error) => toast.error(e.message)
   return {
     /** Creates a fresh invite link (replacing any earlier one), emailed too when an address is given. */
@@ -316,12 +329,24 @@ export function useLinkActions() {
         request<LinkState & OneTimeLink>(`me/split/links/${personId}`, { method: 'PUT', body: { email } }),
       onSuccess: () => void client.invalidateQueries({ queryKey: ['links'] }),
     }),
-    unlink: useMutation({ mutationFn: (personId: string) => request(`me/split/links/${personId}`, { method: 'DELETE' }), onSuccess: done('links', '已取消关联'), onError }),
+    /** Drops a person's link: unlinks their account, or withdraws the invite they have not accepted yet. */
+    unlink: useMutation({
+      mutationFn: (personId: string) => request(`me/split/links/${personId}`, { method: 'DELETE' }),
+      onSuccess: () => void client.invalidateQueries({ queryKey: ['links'] }),
+      onError,
+    }),
     accept: useMutation({
-      mutationFn: (token: string) => request<{ id: number }>(`invites/${token}/accept`, { method: 'POST' }),
+      mutationFn: (token: string) => request(`invites/${token}/accept`, { method: 'POST' }),
       onSuccess: () => void client.invalidateQueries({ queryKey: ['shared'] }),
     }),
-    leave: useMutation({ mutationFn: (id: number) => request(`me/split/shared/${id}`, { method: 'DELETE' }), onSuccess: done('shared', '已退出'), onError }),
+    leave: useMutation({
+      mutationFn: (id: number) => request(`me/split/shared/${id}`, { method: 'DELETE' }),
+      onSuccess: () => {
+        void client.invalidateQueries({ queryKey: ['shared'] })
+        toast.success('已不再查看这份分账')
+      },
+      onError,
+    }),
   }
 }
 
@@ -343,7 +368,7 @@ export function useAccountActions() {
   }
 }
 
-/** What administrators see of an account (nothing from its wallet); `lastSeen` is the last sign-in within 30 days, or 0. */
+/** What administrators see of an account (nothing from its wallet); `lastSeen` is when it last signed in, 0 if it never has. */
 export type AdminUser = { id: number; email: string; admin: boolean; lastSeen: number }
 export type AdminSystem = { version: string; started: number; databaseBytes: number; secureCookie: boolean }
 /** A new account and how its set-password link went out. */

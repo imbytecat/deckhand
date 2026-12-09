@@ -21,17 +21,15 @@ func open(t *testing.T) (*Rates, *atomic.Int64, *atomic.Bool) {
 	t.Cleanup(func() { db.Close() })
 	var hits atomic.Int64
 	var down atomic.Bool
-	original := fetch
-	fetch = func(_ context.Context, base, date string) (map[string]Quote, error) {
+	r := New(db)
+	r.now = func() time.Time { return day }
+	r.fetch = func(_ context.Context, base, date string) (map[string]Quote, error) {
 		if down.Load() {
 			return nil, ErrUnavailable
 		}
 		hits.Add(1)
 		return map[string]Quote{"USD": {Base: base, Quote: "USD", Date: date, Rate: 0.14}}, nil
 	}
-	t.Cleanup(func() { fetch = original })
-	r := New(db)
-	r.now = func() time.Time { return day }
 	return r, &hits, &down
 }
 
@@ -43,7 +41,9 @@ func TestTodayIsFetchedOnceThenStored(t *testing.T) {
 		t.Fatalf("first: %+v %v", quotes, err)
 	}
 	// Another request, even from another process, answers from the database.
-	quotes, err = New(r.db).For(ctx, "CNY", "2026-12-08")
+	other := New(r.db)
+	other.now, other.fetch = r.now, r.fetch
+	quotes, err = other.For(ctx, "CNY", "2026-12-08")
 	if err != nil || quotes["USD"].Rate != 0.14 || hits.Load() != 1 {
 		t.Fatalf("second: %+v %v, %d requests", quotes, err, hits.Load())
 	}
@@ -127,7 +127,7 @@ func TestWatchRefreshesInTheBackground(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("watch did not stop")
 	}
-	if quotes, err := r.Select(ctx, "CNY", "2026-12-08"); err != nil || quotes["USD"].Rate != 0.14 {
+	if quotes, err := r.stored(ctx, "CNY", "2026-12-08"); err != nil || quotes["USD"].Rate != 0.14 {
 		t.Fatalf("stored after watch: %+v %v", quotes, err)
 	}
 }

@@ -4,12 +4,12 @@ import { usePerkSheet } from '@/components/editor-context'
 import { Meter, StatusBadge } from '@/components/page'
 import { PerkGlyph } from '@/components/perk-icon'
 import { Button } from '@/components/ui/button'
-import { uid, type Card, type Perk } from '@/domain/model'
-import { measure, needText, progress, statusOf } from '@/domain/perks'
+import type { Card, Perk } from '@/domain/model'
+import { measure, needText, progress, recordUse, statusOf } from '@/domain/perks'
 import { useUpdate, useWallet } from '@/lib/api'
-import { formatShort, relativeDays, today } from '@/lib/dates'
+import { formatShort, relativeDays } from '@/lib/dates'
 import { money } from '@/lib/money'
-import { cn } from '@/lib/utils'
+import { cn } from 'cn'
 
 function CardsLine({ perk, cards }: { perk: Perk; cards: Card[] }) {
   const own = cards.filter((c) => perk.cardIds.includes(c.id))
@@ -33,27 +33,26 @@ export function PerkTile({ perk, showCards = true }: { perk: Perk; showCards?: b
   const byCount = perk.count > 0
   const active = p.window.state === 'active'
 
-  const quickUse = () =>
-    update(
-      (w) => ({ ...w, perks: w.perks.map((x) => (x.id === perk.id ? { ...x, logs: [...x.logs, { id: uid(), date: today(), count: 1, amount: 0, note: '', done: false }] } : x)) }),
-      `${perk.name}：已记录 1 ${perk.unit}`,
-    )
+  const quickUse = () => void update((w) => recordUse(w, perk.id), `已记录「${perk.name}」使用 1 ${perk.unit}`)
 
   return (
     <div
-      role="button"
-      tabIndex={0}
-      onClick={() => show(perk.id)}
-      onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), show(perk.id))}
       className={cn(
-        'group flex cursor-pointer flex-col gap-4 rounded-3xl bg-card p-4 text-left shadow-xs ring-1 ring-foreground/[0.06] transition hover:shadow-md hover:ring-foreground/10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none dark:ring-foreground/10',
+        'relative flex flex-col gap-4 rounded-3xl bg-card p-4 text-left shadow-xs ring-1 ring-foreground/[0.06] transition hover:shadow-md hover:ring-foreground/10 dark:ring-foreground/10',
         !active && 'opacity-70',
       )}
     >
       <div className="flex items-start gap-3">
         <PerkGlyph icon={perk.icon} />
         <div className="min-w-0 flex-1">
-          <div className="truncate font-medium">{perk.name}</div>
+          {/* The name opens the perk, and its hit area stretches over the whole tile; the quick-use button sits above it. */}
+          <button
+            type="button"
+            onClick={() => show(perk.id)}
+            className="block max-w-full cursor-pointer truncate text-left font-medium outline-none after:absolute after:inset-0 after:rounded-3xl focus-visible:after:ring-2 focus-visible:after:ring-ring"
+          >
+            {perk.name}
+          </button>
           {showCards && (
             <div className="mt-0.5 min-w-0">
               <CardsLine perk={perk} cards={wallet.cards} />
@@ -69,7 +68,9 @@ export function PerkTile({ perk, showCards = true }: { perk: Perk; showCards?: b
           <div className="flex items-baseline justify-between gap-2">
             <span className="tabular text-2xl font-semibold tracking-tight">
               {byCount ? p.left : money(p.left, perk.currency, { trim: true })}
-              <span className="ml-1 text-sm font-normal text-muted-foreground">/ {measure(perk, byCount ? perk.count : perk.amount)}</span>
+              <span className="ml-1 text-sm font-normal text-muted-foreground">
+                {byCount ? perk.unit : ''}可用 · 共 {measure(perk, byCount ? perk.count : perk.amount)}
+              </span>
             </span>
           </div>
           {/* A battery: full means everything is still available. */}
@@ -81,7 +82,7 @@ export function PerkTile({ perk, showCards = true }: { perk: Perk; showCards?: b
           {perk.count > 0 && (
             <div className="space-y-1">
               <div className="tabular flex justify-between text-xs text-muted-foreground">
-                <span>笔数</span>
+                <span>消费笔数</span>
                 <span className="text-foreground">{p.count} / {perk.count}</span>
               </div>
               <Meter value={p.count} max={perk.count} tone={p.count >= perk.count ? 'ok' : 'info'} />
@@ -90,7 +91,7 @@ export function PerkTile({ perk, showCards = true }: { perk: Perk; showCards?: b
           {perk.amount > 0 && (
             <div className="space-y-1">
               <div className="tabular flex justify-between text-xs text-muted-foreground">
-                <span>金额</span>
+                <span>消费金额</span>
                 <span className="text-foreground">
                   {money(p.amount, perk.currency, { trim: true })} / {money(perk.amount, perk.currency, { trim: true })}
                 </span>
@@ -111,7 +112,7 @@ export function PerkTile({ perk, showCards = true }: { perk: Perk; showCards?: b
                 ? p.done
                   ? '本期已兑现'
                   : p.reached
-                    ? '已达标，兑现后点开标记'
+                    ? '已达标，点开标记「已兑现」'
                     : needText(perk, p)
                 : p.daysLeft === null
                   ? '长期有效'
@@ -123,15 +124,7 @@ export function PerkTile({ perk, showCards = true }: { perk: Perk; showCards?: b
           <span className="tabular shrink-0">{p.daysLeft === 0 ? '今天截止' : `剩 ${p.daysLeft} 天`}</span>
         )}
         {perk.type === 'quota' && byCount && active && !p.exhausted && (
-          <Button
-            size="xs"
-            variant="secondary"
-            disabled={pending}
-            onClick={(e) => {
-              e.stopPropagation()
-              void quickUse()
-            }}
-          >
+          <Button size="xs" variant="secondary" disabled={pending} aria-label={`记录「${perk.name}」使用 1 ${perk.unit}`} onClick={quickUse} className="relative">
             <Check />
             用 1 {perk.unit}
           </Button>

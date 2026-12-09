@@ -77,11 +77,11 @@ func (s server) inviteMember(w http.ResponseWriter, r *http.Request) {
 	}
 	email := strings.ToLower(strings.TrimSpace(input.Email))
 	if email != "" && !validAddress(email) {
-		fail(w, 400, "请输入有效的邮箱")
+		fail(w, 400, "邮箱格式不对，请检查后重新输入")
 		return
 	}
 	if email == a.Email {
-		fail(w, 400, "不能邀请自己的账号")
+		fail(w, 400, "不能邀请自己的账户，请填对方的邮箱")
 		return
 	}
 	doc, _, err := s.loadWallet(a.ID)
@@ -103,9 +103,9 @@ func (s server) inviteMember(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	var id int64
-	err = tx.QueryRow(`INSERT INTO split_links(owner_id,person_id,email,member_id,created) VALUES(?,?,?,NULL,?)
-	  ON CONFLICT(owner_id,person_id) DO UPDATE SET email=excluded.email, member_id=NULL, created=excluded.created RETURNING id`,
-		a.ID, person, email, time.Now().Unix()).Scan(&id)
+	err = tx.QueryRow(`INSERT INTO split_links(owner_id,person_id,email,member_id) VALUES(?,?,?,NULL)
+	  ON CONFLICT(owner_id,person_id) DO UPDATE SET email=excluded.email, member_id=NULL RETURNING id`,
+		a.ID, person, email).Scan(&id)
 	if err == nil {
 		_, err = tx.Exec("DELETE FROM split_invites WHERE link_id=?", id)
 	}
@@ -209,9 +209,7 @@ func (s server) acceptInvite(w http.ResponseWriter, r *http.Request) {
 		internal(w, err)
 		return
 	}
-	reply(w, 200, struct {
-		ID int64 `json:"id"`
-	}{link})
+	reply(w, 200, struct{}{})
 }
 
 func (s server) unlinkMember(w http.ResponseWriter, r *http.Request) {
@@ -349,7 +347,7 @@ func (s server) leaveShared(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		fail(w, 404, "找不到这条分账关联")
+		fail(w, 404, "找不到这条账号关联，可能已被解除")
 		return
 	}
 	reply(w, 200, struct{}{})

@@ -24,12 +24,11 @@ func TestCloudflareMail(t *testing.T) {
 		io.WriteString(w, answer)
 	}))
 	defer cf.Close()
-	defer func(api string) { cloudflareAPI = api }(cloudflareAPI)
-	cloudflareAPI = cf.URL + "/client/v4"
+	api := cf.URL + "/client/v4"
 	account := strings.Repeat("0f", 16)
 	cfg := Settings{Provider: "cloudflare", From: "noreply@example.test", FromName: "卡组", CFAccount: account, CFToken: "cf-token"}
 
-	if err := sendCloudflare(context.Background(), cfg, ResetEmail("https://cards.example.test", "to@example.test", "abc", "1 小时")); err != nil {
+	if err := sendCloudflare(context.Background(), api, cfg, ResetEmail("https://cards.example.test", "to@example.test", "abc", "1 小时")); err != nil {
 		t.Fatal(err)
 	}
 	if path != "/client/v4/accounts/"+account+"/email/sending/send" || auth != "Bearer cf-token" {
@@ -42,15 +41,15 @@ func TestCloudflareMail(t *testing.T) {
 	}
 
 	status, answer = 400, `{"success":false,"errors":[{"code":10001,"message":"email.sending.error.invalid_request_schema"}],"messages":[],"result":null}`
-	if err := sendCloudflare(context.Background(), cfg, TestEmail("to@example.test")); err == nil || !strings.Contains(err.Error(), "10001 email.sending.error.invalid_request_schema") {
+	if err := sendCloudflare(context.Background(), api, cfg, TestEmail("to@example.test")); err == nil || !strings.Contains(err.Error(), "10001 email.sending.error.invalid_request_schema") {
 		t.Fatalf("error %v", err)
 	}
 	status, answer = 403, `{"success":false,"code":10000,"message":"Authentication error","result":null}`
-	if err := sendCloudflare(context.Background(), cfg, TestEmail("to@example.test")); err == nil || !strings.Contains(err.Error(), "Authentication error") {
+	if err := sendCloudflare(context.Background(), api, cfg, TestEmail("to@example.test")); err == nil || !strings.Contains(err.Error(), "Authentication error") {
 		t.Fatalf("error %v", err)
 	}
 	status, answer = 200, `{"success":true,"errors":[],"result":{"delivered":[],"permanent_bounces":["to@example.test"],"queued":[],"suppressed_recipients":[]}}`
-	if err := sendCloudflare(context.Background(), cfg, TestEmail("to@example.test")); err == nil || !strings.Contains(err.Error(), "退回") {
+	if err := sendCloudflare(context.Background(), api, cfg, TestEmail("to@example.test")); err == nil || !strings.Contains(err.Error(), "退回") {
 		t.Fatalf("bounce %v", err)
 	}
 }

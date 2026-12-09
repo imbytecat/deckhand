@@ -8,10 +8,8 @@ require (
 	github.com/gen2brain/webp v0.6.4
 	github.com/go-chi/httprate v0.16.1
 	github.com/pressly/goose/v3 v3.30.2
-	github.com/unrolled/secure v1.18.0
 	github.com/wneessen/go-mail v0.8.2
 	golang.org/x/crypto v0.59.0
-	golang.org/x/text v0.44.0
 	modernc.org/sqlite v1.63.0
 )
 
@@ -29,6 +27,7 @@ require (
 	golang.org/x/image v0.48.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	modernc.org/libc v1.82.14 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.13.1 // indirect

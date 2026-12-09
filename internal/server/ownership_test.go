@@ -54,8 +54,8 @@ func TestCurrentUserWallet(t *testing.T) {
 	}
 	at, bt := ar.Header().Get("ETag"), br.Header().Get("ETag")
 	call("PUT", "me/wallet", data, "", ac, 428)
-	call("PUT", "me/wallet", data, at, bc, 409)
-	call("PUT", "me/wallet", data, bt, ac, 409)
+	call("PUT", "me/wallet", data, at, bc, 412)
+	call("PUT", "me/wallet", data, bt, ac, 412)
 	call("PUT", "me/wallet", data, at, ac, 200)
 	call("PUT", "me/wallet", data, at, ac, 409)
 	if !strings.Contains(call("GET", "me/wallet", "", "", ac, 200).Body.String(), "EUR") {
@@ -67,7 +67,8 @@ func TestCurrentUserWallet(t *testing.T) {
 	}
 	switched := call("POST", "login", b, "", ac, 200).Result().Cookies()[0]
 	call("GET", "me/wallet", "", "", ac, 401)
-	call("PUT", "me/wallet", data, at, switched, 409)
+	// The page still holds the first account's revision: the change must not land in the second.
+	call("PUT", "me/wallet", data, at, switched, 412)
 	call("POST", "logout", "", "", switched, 200)
 	call("GET", "me/wallet", "", "", switched, 401)
 	call("GET", "me/wallet", "", "", bc, 200)

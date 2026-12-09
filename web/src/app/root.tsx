@@ -27,7 +27,7 @@ function SignedIn({ children }: { children: (account: Account) => ReactNode }) {
         <div className="space-y-3">
           <p className="text-sm text-muted-foreground">{account.error.message}</p>
           <Button variant="outline" onClick={() => (outdated ? location.reload() : void account.refetch())}>
-            {outdated ? '刷新页面' : '重新连接'}
+            {outdated ? '刷新页面' : '重新加载'}
           </Button>
         </div>
       </div>
@@ -41,8 +41,8 @@ function SignedIn({ children }: { children: (account: Account) => ReactNode }) {
 export function AppLayout() {
   return (
     <SignedIn>
-      {(a) => (
-        <AppShell email={a.email} admin={a.admin}>
+      {() => (
+        <AppShell>
           <Outlet />
         </AppShell>
       )}
@@ -56,13 +56,13 @@ export function AdminLayout() {
     <SignedIn>
       {(a) =>
         a.admin ? (
-          <AdminShell email={a.email}>
+          <AdminShell>
             <Outlet />
           </AdminShell>
         ) : (
           <div className="grid min-h-svh place-items-center p-6">
             <EmptyState icon={ShieldOff} title="需要管理员权限" description="只有管理员可以进入管理后台。" className="w-full max-w-md">
-              <Button render={<Link to="/" />}>返回卡组</Button>
+              <Button render={<Link to="/" />}>返回总览</Button>
             </EmptyState>
           </div>
         )

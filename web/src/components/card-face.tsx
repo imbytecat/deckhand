@@ -9,7 +9,7 @@ import { MastercardFlatRoundedIcon, MastercardLogoIcon } from 'react-svg-credit-
 import { UnionPayFlatRoundedIcon, UnionPayLogoIcon } from 'react-svg-credit-card-payment-icons/unionpay'
 import { VisaFlatRoundedIcon, VisaLogoIcon } from 'react-svg-credit-card-payment-icons/visa'
 import { lightThemes, networkName, type Card, type Network } from '@/domain/model'
-import { cn } from '@/lib/utils'
+import { cn } from 'cn'
 
 type Icon = ComponentType<SVGProps<SVGSVGElement>>
 const badges: Record<Exclude<Network, 'Other'>, Icon> = {

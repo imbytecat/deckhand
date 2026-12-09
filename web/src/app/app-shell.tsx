@@ -1,31 +1,22 @@
 import type { ReactNode } from 'react'
 import { Link, useRouterState } from '@tanstack/react-router'
-import {
-  ArrowLeft, CardSim, ChevronsUpDown, Ellipsis, Gift, HandCoins, LayoutDashboard, LogOut, Monitor, Moon, Plus, ReceiptText, Settings,
-  ShieldCheck, ShoppingBag, Sun, WalletCards, type LucideIcon,
-} from 'lucide-react'
-import { useTheme } from 'next-themes'
+import { CardSim, Ellipsis, Gift, HandCoins, LayoutDashboard, Plus, ReceiptText, Settings, ShoppingBag, WalletCards } from 'lucide-react'
 import { useEditor } from '@/components/editor-context'
-import { Logo, LogoMark } from '@/components/logo'
-import { Avatar, AvatarFallback } from '@/components/ui/avatar'
+import { Logo } from '@/components/logo'
 import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup,
-  DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import {
-  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarHeader, SidebarInset, SidebarMenu,
-  SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger, useSidebar,
-} from '@/components/ui/sidebar'
+import { SidebarMenuButton, SidebarMenuItem, SidebarTrigger, useSidebar } from '@/components/ui/sidebar'
 import { agenda } from '@/domain/agenda'
+import type { Wallet } from '@/domain/model'
 import { keepState, urgent } from '@/domain/sims'
-import { useAuth, useSharedWithMe, useWallet } from '@/lib/api'
+import { useShowSplit, useWallet } from '@/lib/api'
 import { daysUntil } from '@/lib/dates'
-import { cn } from '@/lib/utils'
+import { cn } from 'cn'
 import { EditorProvider } from './editors'
+import { useActive, type NavItem } from './nav'
+import { NavSidebar, Shell, type Badge } from './shell'
 
-type NavItem = { to: '/' | '/cards' | '/sims' | '/perks' | '/expenses' | '/bills' | '/split'; title: string; icon: LucideIcon }
-const pages: NavItem[] = [
+type Path = '/' | '/cards' | '/sims' | '/perks' | '/expenses' | '/bills' | '/split'
+const pages: NavItem<Path>[] = [
   { to: '/', title: '总览', icon: LayoutDashboard },
   { to: '/cards', title: '信用卡', icon: WalletCards },
   { to: '/sims', title: '手机卡', icon: CardSim },
@@ -33,141 +24,40 @@ const pages: NavItem[] = [
   { to: '/expenses', title: '消费', icon: ShoppingBag },
   { to: '/bills', title: '账单', icon: ReceiptText },
 ]
-const splitPage: NavItem = { to: '/split', title: '分账', icon: HandCoins }
-/** The split page shows up when you turn the feature on, or when someone shares their ledger with you. */
-function useNav() {
+const splitPage: NavItem<Path> = { to: '/split', title: '分账', icon: HandCoins }
+
+/** Numbers that need something done this week. */
+const urgentSims = (w: Wallet) => w.sims.filter((s) => urgent(keepState(s))).length
+const count = (n: number, what: string): Badge => ({ count: n, label: `${n} ${what}` })
+
+function AppSidebar() {
   const wallet = useWallet()
-  const incoming = useSharedWithMe()
-  const others = incoming.data?.length ?? 0
-  return [...pages, ...(wallet.split.enabled || others ? [splitPage] : [])]
-}
-
-/** Open numbers to act on this week. */
-function useUrgentSims() {
-  const wallet = useWallet()
-  return wallet.sims.filter((s) => urgent(keepState(s))).length
-}
-
-function useActive() {
-  const path = useRouterState({ select: (s) => s.location.pathname })
-  return (to: string) => (to === '/' ? path === '/' : path === to || path.startsWith(to + '/'))
-}
-
-/** Account menu shared by the app and the admin console; administrators switch between the two here. */
-export function UserMenu({ email, admin }: { email: string; admin: boolean }) {
-  const { signOut } = useAuth()
-  const { theme = 'system', setTheme } = useTheme()
-  const { isMobile, setOpenMobile } = useSidebar()
-  const inAdmin = useRouterState({ select: (s) => s.location.pathname.startsWith('/admin') })
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={<SidebarMenuButton size="lg" className="data-popup-open:bg-sidebar-accent" />}
-      >
-        <Avatar className="size-8 rounded-lg">
-          <AvatarFallback className="rounded-lg bg-primary text-primary-foreground">{email[0]?.toUpperCase()}</AvatarFallback>
-        </Avatar>
-        <span className="grid flex-1 text-left text-sm leading-tight">
-          <span className="truncate font-medium">我的卡组</span>
-          <span className="truncate text-xs text-muted-foreground">{email}</span>
-        </span>
-        <ChevronsUpDown className="ml-auto size-4 text-muted-foreground" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent side={isMobile ? 'bottom' : 'right'} align="end" className="min-w-56">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel className="truncate">{email}</DropdownMenuLabel>
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        {admin && (
-          <DropdownMenuItem render={<Link to={inAdmin ? '/' : '/admin'} onClick={() => setOpenMobile(false)} />}>
-            {inAdmin ? <ArrowLeft /> : <ShieldCheck />}
-            {inAdmin ? '返回卡组' : '管理后台'}
-          </DropdownMenuItem>
-        )}
-        <DropdownMenuSub>
-          <DropdownMenuSubTrigger>
-            {theme === 'dark' ? <Moon /> : theme === 'light' ? <Sun /> : <Monitor />}
-            外观
-          </DropdownMenuSubTrigger>
-          <DropdownMenuSubContent>
-            <DropdownMenuRadioGroup value={theme} onValueChange={(v) => setTheme(v as string)}>
-              <DropdownMenuRadioItem value="light">浅色</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="dark">深色</DropdownMenuRadioItem>
-              <DropdownMenuRadioItem value="system">跟随系统</DropdownMenuRadioItem>
-            </DropdownMenuRadioGroup>
-          </DropdownMenuSubContent>
-        </DropdownMenuSub>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive" onClick={() => signOut.mutate()}>
-          <LogOut />
-          退出登录
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
-
-function AppSidebar({ email, admin }: { email: string; admin: boolean }) {
-  const wallet = useWallet()
-  const nav = useNav()
-  const active = useActive()
+  const showSplit = useShowSplit()
+  const active = useActive('/')
   const { setOpenMobile } = useSidebar()
-  const badges: Partial<Record<NavItem['to'], number>> = {
-    '/': agenda(wallet).filter((a) => a.tone === 'danger' || a.tone === 'warn').length,
-    '/sims': useUrgentSims(),
-    '/bills': wallet.bills.filter((b) => !b.paid).length,
-  }
   return (
-    <Sidebar variant="inset" collapsible="icon">
-      <SidebarHeader>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton size="lg" render={<Link to="/" onClick={() => setOpenMobile(false)} />} className="hover:bg-transparent">
-              <span className="grid size-8 shrink-0 place-items-center group-data-[collapsible=icon]:size-4">
-                <LogoMark className="size-7! text-foreground group-data-[collapsible=icon]:size-4!" />
-              </span>
-              <span className="font-semibold tracking-tight">
-                Deckhand <span className="font-normal text-muted-foreground">卡组</span>
-              </span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarHeader>
-      <SidebarContent>
-        <SidebarGroup>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {nav.map(({ to, title, icon: Icon }) => (
-                <SidebarMenuItem key={to}>
-                  <SidebarMenuButton
-                    isActive={active(to)}
-                    tooltip={title}
-                    render={<Link to={to} onClick={() => setOpenMobile(false)} />}
-                  >
-                    <Icon />
-                    <span>{title}</span>
-                  </SidebarMenuButton>
-                  {!!badges[to] && <SidebarMenuBadge>{badges[to]}</SidebarMenuBadge>}
-                </SidebarMenuItem>
-              ))}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-      </SidebarContent>
-      <SidebarFooter>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton isActive={active('/settings')} tooltip="设置" render={<Link to="/settings" onClick={() => setOpenMobile(false)} />}>
-              <Settings />
-              <span>设置</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-          <SidebarMenuItem>
-            <UserMenu email={email} admin={admin} />
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarFooter>
-    </Sidebar>
+    <NavSidebar
+      home="/"
+      brand={
+        <span className="font-semibold tracking-tight">
+          Deckhand <span className="font-normal text-muted-foreground">卡组</span>
+        </span>
+      }
+      items={showSplit ? [...pages, splitPage] : pages}
+      badges={{
+        '/': count(agenda(wallet).filter((a) => a.tone === 'danger' || a.tone === 'warn').length, '件待办需要尽快处理'),
+        '/sims': count(urgentSims(wallet), '张手机卡 7 天内要保号'),
+        '/bills': count(wallet.bills.filter((b) => !b.paid).length, '笔账单未还清'),
+      }}
+      footer={
+        <SidebarMenuItem>
+          <SidebarMenuButton isActive={active('/settings')} tooltip="设置" render={<Link to="/settings" onClick={() => setOpenMobile(false)} />}>
+            <Settings />
+            <span>设置</span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      }
+    />
   )
 }
 
@@ -181,22 +71,22 @@ function QuickAdd() {
   return (
     <Button size="sm" onClick={() => open(sim ? { kind: 'simlog', sim } : wallet.cards.length ? { kind: 'expense' } : { kind: 'card' })}>
       <Plus />
-      {sim || wallet.cards.length ? '记一笔' : '添加信用卡'}
+      {sim ? '添加手机卡记录' : wallet.cards.length ? '记一笔消费' : '添加信用卡'}
     </Button>
   )
 }
 
 /** Phones get the four everyday pages; “更多” opens the full sidebar (expenses, bills, split, settings, sign-out). */
-const tabs: NavItem['to'][] = ['/', '/cards', '/sims', '/perks']
+const tabs: Path[] = ['/', '/cards', '/sims', '/perks']
 
 function TabBar() {
-  const active = useActive()
+  const active = useActive('/')
   const { setOpenMobile } = useSidebar()
   const wallet = useWallet()
   const nav = pages.filter((p) => tabs.includes(p.to))
   const elsewhere = !tabs.some((t) => active(t))
   const attention = wallet.bills.some((b) => !b.paid && daysUntil(b.due) <= 3)
-  const dots: Partial<Record<NavItem['to'], boolean>> = { '/sims': useUrgentSims() > 0 }
+  const dots: Partial<Record<Path, string>> = urgentSims(wallet) > 0 ? { '/sims': '有手机卡 7 天内要保号' } : {}
   return (
     <nav className="fixed inset-x-0 bottom-0 z-30 border-t bg-background/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl md:hidden">
       <div className="grid grid-cols-5">
@@ -211,7 +101,12 @@ function TabBar() {
           >
             <Icon className={cn('size-5', active(to) && 'stroke-[2.2]')} />
             {title}
-            {dots[to] && <span className="absolute top-1.5 left-1/2 ml-2 size-2 rounded-full bg-destructive" />}
+            {dots[to] && (
+              <>
+                <span aria-hidden className="absolute top-1.5 left-1/2 ml-2 size-2 rounded-full bg-destructive" />
+                <span className="sr-only">（{dots[to]}）</span>
+              </>
+            )}
           </Link>
         ))}
         <button
@@ -221,30 +116,37 @@ function TabBar() {
         >
           <Ellipsis className={cn('size-5', elsewhere && 'stroke-[2.2]')} />
           更多
-          {attention && <span className="absolute top-1.5 left-1/2 ml-2 size-2 rounded-full bg-destructive" />}
+          {attention && (
+            <>
+              <span aria-hidden className="absolute top-1.5 left-1/2 ml-2 size-2 rounded-full bg-destructive" />
+              <span className="sr-only">（有账单 3 天内到期）</span>
+            </>
+          )}
         </button>
       </div>
     </nav>
   )
 }
 
-export function AppShell({ email, admin, children }: { email: string; admin: boolean; children: ReactNode }) {
+export function AppShell({ children }: { children: ReactNode }) {
   return (
     <EditorProvider>
-      <SidebarProvider>
-        <AppSidebar email={email} admin={admin} />
-        <SidebarInset className="min-w-0">
-          <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center gap-2 rounded-t-[inherit] border-b border-border/60 bg-background/80 px-4 backdrop-blur-xl md:px-6">
+      <Shell
+        sidebar={<AppSidebar />}
+        header={
+          <>
             <SidebarTrigger className="-ml-1 hidden md:inline-flex" />
             <Logo className="md:hidden" />
             <div className="ml-auto flex items-center gap-2">
               <QuickAdd />
             </div>
-          </header>
-          <div className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 pb-28 md:px-8 md:pt-8 md:pb-12">{children}</div>
-        </SidebarInset>
-        <TabBar />
-      </SidebarProvider>
+          </>
+        }
+        contentClassName="max-w-6xl pb-28 md:pb-12"
+        after={<TabBar />}
+      >
+        {children}
+      </Shell>
     </EditorProvider>
   )
 }

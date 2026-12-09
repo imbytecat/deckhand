@@ -57,24 +57,6 @@ func TestSearch(t *testing.T) {
 	}
 }
 
-func TestSearchCachesAnswers(t *testing.T) {
-	var hits atomic.Int64
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		hits.Add(1)
-		_, _ = w.Write([]byte(`{"cards":[]}`))
-	}))
-	defer srv.Close()
-	g := New(srv.URL)
-	for range 3 {
-		if _, err := g.Search(context.Background(), "chase"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if hits.Load() != 1 {
-		t.Fatalf("upstream asked %d times", hits.Load())
-	}
-}
-
 func TestPreview(t *testing.T) {
 	srv, _ := gallery(t)
 	g := New(srv.URL)

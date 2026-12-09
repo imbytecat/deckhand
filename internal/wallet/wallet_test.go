@@ -1,6 +1,7 @@
 package wallet_test
 
 import (
+	"strings"
 	"testing"
 
 	"deckhand/internal/wallet"
@@ -8,11 +9,11 @@ import (
 )
 
 func TestWalletValidation(t *testing.T) {
-	if w := wallettest.Sample(); !w.Valid() {
-		t.Fatal("sample wallet rejected")
+	if err := wallettest.Sample().Validate(); err != nil {
+		t.Fatalf("sample wallet rejected: %v", err)
 	}
-	if w := wallet.Empty(); !w.Valid() {
-		t.Fatal("empty wallet rejected")
+	if err := wallet.Empty().Validate(); err != nil {
+		t.Fatalf("empty wallet rejected: %v", err)
 	}
 	cases := map[string]func(*wallet.Wallet){
 		"old schema":              func(w *wallet.Wallet) { w.Schema = 1 },
@@ -101,14 +102,50 @@ func TestWalletValidation(t *testing.T) {
 	for name, mutate := range cases {
 		w := wallettest.Sample()
 		mutate(&w)
-		if w.Valid() {
+		if w.Validate() == nil {
 			t.Errorf("%s: accepted invalid wallet", name)
 		}
 	}
 	w := wallettest.Sample()
 	w.Bills[0].ID = "lounge" // the same ID may appear in different collections
-	if !w.Valid() {
-		t.Fatal("ids should be scoped per collection")
+	if err := w.Validate(); err != nil {
+		t.Fatalf("ids should be scoped per collection: %v", err)
+	}
+}
+
+// A refusal is shown as is, so it names the item and the field the way the forms do.
+func TestValidationExplains(t *testing.T) {
+	cases := map[string]func(*wallet.Wallet){
+		"信用卡「HSBC Elite」的发卡地区无效，请重新选择":                        func(w *wallet.Wallet) { w.Cards[1].Region = "XX" },
+		"信用卡「工商银行 牡丹万事达白金」的币种 CNY 不受支持，或在「主结算币种」和「外币账户」中选重复了": func(w *wallet.Wallet) { w.Cards[0].Currencies = []string{"CNY", "CNY"} },
+		"信用卡「工商银行 牡丹万事达白金」的年费记录中 2026-03-01 这一条的日期和另一条重复，同一天只能记一条": func(w *wallet.Wallet) {
+			w.Cards[0].FeeLog = append(w.Cards[0].FeeLog, wallet.FeeRecord{Date: "2026-03-01", Outcome: "paid"})
+		},
+		"信用卡「工商银行 牡丹万事达白金」的账单中 2026-11-05 这一条的还款日不能早于账单日":       func(w *wallet.Wallet) { w.Bills[0].Due = "2026-11-01" },
+		"消费「东京晚餐」（2026-11-20）的入账金额和按汇率换算的结果对不上，请重新填写入账金额":       func(w *wallet.Wallet) { w.Expenses[0].Settled++ },
+		"权益「机场贵宾厅」的使用记录中 2025-12-31 这一条的使用日期不在这项权益的生效日期和截止日期之间": func(w *wallet.Wallet) { w.Perks[0].Logs[0].Date = "2025-12-31" },
+		"手机卡「CelcomDigi」的充值记录中 2026-12-01 这一条的新有效期至不能早于这条记录的日期": func(w *wallet.Wallet) { w.Sims[3].Logs[0].Until = "2026-11-30" },
+		"手机卡「Ultra Mobile PayGo」的扣费周期应在 1–1100 天或 1–36 个月之间":    func(w *wallet.Wallet) { w.Sims[0].Keep.Every, w.Sims[0].Keep.Unit = 37, "month" },
+		"还款记录中 2026-11-21 这一条的还款金额要大于 0，且不超过 10 亿":              func(w *wallet.Wallet) { w.Split.Settlements[0].Amount = 0 },
+		"模板「工商银行 牡丹万事达白金」的权益「贵宾厅」的币种 USD 不是适用卡片的结算币种，请重新选择币种":   func(w *wallet.Wallet) { w.Templates[0].Perks[0].Currency = "USD" },
+		"数据来自其他版本的 Deckhand，请刷新页面后再保存":                          func(w *wallet.Wallet) { w.Schema = 2 },
+	}
+	for want, mutate := range cases {
+		w := wallettest.Sample()
+		mutate(&w)
+		if err := w.Validate(); err == nil || err.Error() != want {
+			t.Errorf("got %v, want %s", err, want)
+		}
+	}
+	// Limits count characters, as the form fields do, not the bytes Chinese text takes.
+	w := wallettest.Sample()
+	w.Sims[2].Logs[0].Name = strings.Repeat("漫", 120)
+	if err := w.Validate(); err != nil {
+		t.Fatalf("120 characters rejected: %v", err)
+	}
+	w.Sims[2].Logs[0].Name += "游"
+	if err := w.Validate(); err == nil || err.Error() != "手机卡「Club SIM」的套餐记录中 2026-07-01 这一条的套餐名称太长，最多 120 个字" {
+		t.Fatalf("121 characters: %v", err)
 	}
 }
 
@@ -124,7 +161,7 @@ func TestRemoveExpense(t *testing.T) {
 	if top := w.Sims[0].Logs[1]; top.Kind != "topup" || top.ExpenseID != "" {
 		t.Fatalf("top-up still linked: %+v", top)
 	}
-	if len(w.Perks[1].Excluded) != 0 || !w.Valid() {
-		t.Fatalf("references left behind: %+v", w.Perks[1].Excluded)
+	if err := w.Validate(); len(w.Perks[1].Excluded) != 0 || err != nil {
+		t.Fatalf("references left behind: %+v (%v)", w.Perks[1].Excluded, err)
 	}
 }

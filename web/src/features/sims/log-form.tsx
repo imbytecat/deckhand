@@ -4,10 +4,11 @@ import { FormBody, FormField, FormFooter, FormRow } from '@/components/form'
 import { CardSelect, DatePicker, MoneyInput, RegionChips } from '@/components/pickers'
 import { Input } from '@/components/ui/input'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { blankLog, removeExpense, removeSimLog, uid, upsert, type Expense, type Sim, type SimLog, type SimLogKind } from '@/domain/model'
-import { keepState, ledger, logKindName, nextValidity, simLabel, suggestedKind } from '@/domain/sims'
+import { blankLog, modify, newestFirst, removeExpense, removeSimLog, uid, upsert, type Expense, type Sim, type SimLog, type SimLogKind } from '@/domain/model'
+import { keepState, logKindName, nextValidity, simLabel, simLedger, simLogExpense, suggestedKind } from '@/domain/sims'
+import { useChargeTarget } from '@/hooks/use-charge-target'
 import { useConversion } from '@/hooks/use-conversion'
-import { useUpdate, useWallet } from '@/lib/api'
+import { useSave, useWallet } from '@/lib/api'
 import { daysUntil, formatShort, shiftDays, today } from '@/lib/dates'
 import { amountInput, money, parseAmount } from '@/lib/money'
 
@@ -18,7 +19,7 @@ const uses = ['发短信', '打电话', '用流量']
 
 export function SimLogForm({ sim, log, kind: initialKind, onDone }: { sim: Sim; log?: SimLog; kind?: SimLogKind; onDone: () => void }) {
   const wallet = useWallet()
-  const { update, pending } = useUpdate()
+  const { save, pending } = useSave(onDone)
   const currency = sim.currency
   const linked = log?.expenseId ? wallet.expenses.find((e) => e.id === log.expenseId) : undefined
   const others = { ...sim, logs: sim.logs.filter((l) => l.id !== log?.id) }
@@ -27,10 +28,16 @@ export function SimLogForm({ sim, log, kind: initialKind, onDone }: { sim: Sim; 
   const [date, setDate] = useState(log?.date ?? today())
   const [amount, setAmount] = useState(log ? amountInput(log.amount, currency) : '')
   const [pay, setPay] = useState<Pay>(log ? (log.fromBalance ? 'balance' : log.expenseId ? 'card' : 'other') : defaultPay(kind))
-  const recentCard = [...wallet.expenses].sort((a, b) => b.date.localeCompare(a.date))[0]?.cardId
-  const [cardId, setCardId] = useState(linked?.cardId ?? (sim.keep.cardId || sim.cardIds[0] || recentCard || wallet.cards[0]?.id || ''))
-  const [chosenTo, setTo] = useState(linked?.to ?? '')
-  const [actual, setActual] = useState(linked?.source === 'manual' ? amountInput(linked.settled, linked.to) : '')
+  const target = useChargeTarget(
+    wallet.cards,
+    {
+      cardId: linked?.cardId ?? (sim.keep.cardId || sim.cardIds[0] || newestFirst(wallet.expenses)[0]?.cardId || ''),
+      to: linked?.to ?? '',
+      actual: linked?.source === 'manual' ? amountInput(linked.settled, linked.to) : '',
+    },
+    currency,
+  )
+  const { card, to, actual } = target
   const [name, setName] = useState(log?.name ?? '')
   const [start, setStart] = useState(log?.start || date)
   const [end, setEnd] = useState(log?.end ?? '')
@@ -58,12 +65,13 @@ export function SimLogForm({ sim, log, kind: initialKind, onDone }: { sim: Sim; 
     return k === 'topup' ? nextValidity(others, d) : ''
   }
 
-  const card = wallet.cards.find((c) => c.id === cardId) ?? wallet.cards[0]
-  const to = card ? (card.currencies.includes(chosenTo) ? chosenTo : card.currencies.includes(currency) ? currency : card.currencies[0]) : currency
   const conversion = useConversion({ from: currency, to, date, amount, actual, saved: linked })
   const paying = kind !== 'balance'
+  const amountLabel = { topup: '充值金额', plan: '套餐价格', use: '本次花费', balance: '当前余额' }[kind]
+  const dateLabel = kind === 'balance' ? '查询日期' : kind === 'plan' ? '购买日期' : '日期'
+  const untilLabel = kind === 'balance' ? '有效期至' : '新有效期至'
   const payLabel: Record<Pay, string> = { balance: '余额', card: '信用卡', other: '其他方式' }
-  const balance = ledger(others, date).amount
+  const balance = simLedger(others, date).amount
   const showUntil = kind !== 'use' && (sim.keep.kind === 'validity' || !!log?.until)
   // What a top-up buys on a number whose fee comes out of the balance.
   const topUp = parseAmount(amount || '0', currency)
@@ -89,27 +97,20 @@ export function SimLogForm({ sim, log, kind: initialKind, onDone }: { sim: Sim; 
     e.preventDefault()
     setError('')
     const value = parseAmount(amount || '0', currency)
-    if (value === null) return setError('金额格式不正确')
-    if (kind === 'topup' && !value) return setError('请输入充值金额')
-    if (kind === 'plan' && !name.trim()) return setError('请填写套餐名称')
-    if (kind === 'plan' && end && end < start) return setError('结束日期不能早于开始日期')
-    if (showUntil && until && until < date) return setError('有效期不能早于记录日期')
+    if (value === null) return setError(`「${amountLabel}」只能填数字，例如 30.00`)
+    if (kind === 'topup' && !value) return setError('请填写「充值金额」，例如 30.00')
+    if (kind === 'plan' && !name.trim()) return setError('请填写「套餐名称」，例如 亚太漫游 7 天 5GB')
+    if (kind === 'plan' && end && end < start) return setError('「到期日期」不能早于「生效日期」')
+    if (showUntil && until && until < date) return setError(`「${untilLabel}」不能早于「${dateLabel}」`)
     const mb = data.trim() ? Math.round(Number(data) * (dataUnit === 'GB' ? 1024 : 1)) : 0
-    if (kind === 'plan' && !(mb >= 0 && mb <= 100_000_000)) return setError('流量格式不正确')
+    if (kind === 'plan' && !(mb >= 0 && mb <= 100_000_000)) return setError('「流量」只能填数字，例如 5')
     const byCard = paying && pay === 'card' && !!card
     let expense: Expense | undefined
     if (byCard) {
-      if (!value) return setError('用信用卡付款时金额须大于 0')
+      if (!value) return setError(`选了信用卡付款，「${amountLabel}」需要大于 0`)
       const booked = conversion.book()
       if (typeof booked === 'string') return setError(booked)
-      const auto = (k: SimLogKind, n: string) => `${simLabel(sim)} ${k === 'plan' ? n : logKindName[k]}`.slice(0, 120)
-      // A name given to the expense itself survives edits to the entry.
-      const renamed = linked && log && linked.name !== auto(log.kind, log.name)
-      expense = {
-        ...(linked?.ref && { ref: linked.ref }),
-        id: linked?.id ?? uid(), cardId: card.id, name: renamed ? linked.name : auto(kind, name.trim()), date, from: currency, to, original: value, ...booked,
-        ...(linked?.shares && { shares: linked.shares.map((s) => ({ ...s, amount: Math.min(s.amount, booked.settled) })) }),
-      }
+      expense = simLogExpense(sim, { kind, name: name.trim(), date }, { log, expense: linked }, { cardId: card.id, to, original: value, booking: booked })
     }
     const plan = kind === 'plan'
     const next: SimLog = {
@@ -123,25 +124,19 @@ export function SimLogForm({ sim, log, kind: initialKind, onDone }: { sim: Sim; 
       until: showUntil ? until : '',
       note: note.trim(),
     }
-    await update((w) => {
+    await save((w) => {
       let x = log?.expenseId && !expense ? removeExpense(w, log.expenseId) : w
       if (expense) x = { ...x, expenses: upsert(x.expenses, expense) }
-      return { ...x, sims: x.sims.map((s) => (s.id === sim.id ? { ...s, logs: upsert(s.logs, next) } : s)) }
-    }, log ? '记录已更新' : `已记录${logKindName[kind]}`)
-    onDone()
+      return { ...x, sims: modify(x.sims, sim.id, (s) => ({ ...s, logs: upsert(s.logs, next) })) }
+    }, log ? `已更新「${simLabel(sim)}」的${logKindName[kind]}记录` : `已为「${simLabel(sim)}」添加${logKindName[kind]}记录`)
   }
 
-  const remove = log
-    ? async () => {
-        await update((w) => removeSimLog(w, sim.id, log), '记录已删除')
-        onDone()
-      }
-    : undefined
+  const remove = log ? () => save((w) => removeSimLog(w, sim.id, log), `已删除「${simLabel(sim)}」的${logKindName[log.kind]}记录`) : undefined
 
   return (
     <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col" noValidate>
       <FormBody>
-        <ToggleGroup value={[kind]} onValueChange={(x) => x[0] && changeKind(x[0] as SimLogKind)} variant="outline" spacing={0} className="w-full">
+        <ToggleGroup value={[kind]} onValueChange={(x) => x[0] && changeKind(x[0] as SimLogKind)} spacing={0} className="w-full">
           {kinds.map((k) => (
             <ToggleGroupItem key={k} value={k} className="flex-1">
               {logKindName[k]}
@@ -160,11 +155,11 @@ export function SimLogForm({ sim, log, kind: initialKind, onDone }: { sim: Sim; 
           </FormField>
         )}
         <FormRow>
-          <FormField label={kind === 'balance' ? '读数日期' : kind === 'plan' ? '购买日期' : '日期'}>
-            <DatePicker value={date} onChange={(d) => d && changeDate(d)} max={today()} />
+          <FormField label={dateLabel}>
+            <DatePicker value={date} onChange={changeDate} max={today()} />
           </FormField>
           <FormField
-            label={{ topup: '充值金额', plan: '套餐价格', use: '花费', balance: '当前余额' }[kind]}
+            label={amountLabel}
             htmlFor="amount"
             hint={
               kind === 'balance'
@@ -184,7 +179,7 @@ export function SimLogForm({ sim, log, kind: initialKind, onDone }: { sim: Sim; 
 
         {paying && (
           <FormField label="付款方式" hint={pay === 'balance' && balance !== null ? `当前余额 ${money(balance, currency)}` : pay === 'card' ? '会同时记一笔信用卡消费' : undefined}>
-            <ToggleGroup value={[pay]} onValueChange={(x) => x[0] && setPay(x[0] as Pay)} variant="outline" spacing={0}>
+            <ToggleGroup value={[pay]} onValueChange={(x) => x[0] && setPay(x[0] as Pay)} spacing={0}>
               {payments(kind).map((p) => (
                 <ToggleGroupItem key={p} value={p}>
                   {payLabel[p]}
@@ -197,11 +192,11 @@ export function SimLogForm({ sim, log, kind: initialKind, onDone }: { sim: Sim; 
           <>
             <FormRow>
               <FormField label="付款卡片">
-                <CardSelect cards={wallet.cards} value={card.id} onChange={(id) => { setCardId(id); setTo(''); setActual('') }} />
+                <CardSelect cards={wallet.cards} value={card.id} onChange={target.setCard} />
               </FormField>
               {card.currencies.length > 1 && (
                 <FormField label="入账账户">
-                  <ToggleGroup value={[to]} onValueChange={(x) => x[0] && (setTo(x[0] as string), setActual(''))} variant="outline" spacing={0}>
+                  <ToggleGroup value={[to]} onValueChange={(x) => x[0] && target.setTo(x[0] as string)} spacing={0}>
                     {card.currencies.map((c) => (
                       <ToggleGroupItem key={c} value={c}>
                         {c}
@@ -211,7 +206,7 @@ export function SimLogForm({ sim, log, kind: initialKind, onDone }: { sim: Sim; 
                 </FormField>
               )}
             </FormRow>
-            {conversion.foreign && <ConversionPanel conversion={conversion} from={currency} to={to} actual={actual} onActual={setActual} />}
+            {conversion.foreign && <ConversionPanel conversion={conversion} from={currency} to={to} actual={actual} onActual={target.setActual} />}
           </>
         )}
 
@@ -219,10 +214,10 @@ export function SimLogForm({ sim, log, kind: initialKind, onDone }: { sim: Sim; 
           <>
             <FormRow>
               <FormField label="生效日期">
-                <DatePicker value={start} onChange={(d) => d && setStart(d)} />
+                <DatePicker value={start} onChange={setStart} />
               </FormField>
               <FormField label="到期日期">
-                <DatePicker value={end} onChange={setEnd} clearable min={start} placeholder="选填" />
+                <DatePicker value={end} onChange={setEnd} clearable min={start} placeholder="不填则无固定到期日" />
               </FormField>
             </FormRow>
             <div className="-mt-2 flex flex-wrap gap-1.5">
@@ -230,6 +225,8 @@ export function SimLogForm({ sim, log, kind: initialKind, onDone }: { sim: Sim; 
                 <button
                   key={n}
                   type="button"
+                  title={`到期日期设为生效后 ${n} 天`}
+                  aria-label={`到期日期设为生效后 ${n} 天`}
                   onClick={() => setEnd(shiftDays(start, n))}
                   className={`rounded-full px-2.5 py-0.5 text-xs transition-colors ${end && daysUntil(end, start) === n ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:text-foreground'}`}
                 >
@@ -239,8 +236,8 @@ export function SimLogForm({ sim, log, kind: initialKind, onDone }: { sim: Sim; 
             </div>
             <FormField label="流量" htmlFor="data">
               <div className="flex gap-2 sm:w-1/2">
-                <Input id="data" inputMode="decimal" className="tabular" placeholder="选填" value={data} onChange={(e) => setData(e.target.value.replace(/[^\d.]/g, ''))} />
-                <ToggleGroup value={[dataUnit]} onValueChange={(x) => x[0] && setDataUnit(x[0] as 'MB' | 'GB')} variant="outline" spacing={0} className="shrink-0">
+                <Input id="data" inputMode="decimal" className="tabular" placeholder="例如 5" value={data} onChange={(e) => setData(e.target.value.replace(/[^\d.]/g, ''))} />
+                <ToggleGroup value={[dataUnit]} onValueChange={(x) => x[0] && setDataUnit(x[0] as 'MB' | 'GB')} spacing={0} className="shrink-0">
                   <ToggleGroupItem value="GB">GB</ToggleGroupItem>
                   <ToggleGroupItem value="MB">MB</ToggleGroupItem>
                 </ToggleGroup>
@@ -253,7 +250,7 @@ export function SimLogForm({ sim, log, kind: initialKind, onDone }: { sim: Sim; 
         )}
         {showUntil && (
           <FormField
-            label={kind === 'balance' ? '有效期至' : '新有效期至'}
+            label={untilLabel}
             hint={
               kind === 'balance'
                 ? '运营商 App 或短信里显示的到期日，会替换之前推算的日期'
@@ -275,11 +272,11 @@ export function SimLogForm({ sim, log, kind: initialKind, onDone }: { sim: Sim; 
           </FormField>
         )}
         <FormField label="备注" htmlFor="note">
-          <Input id="note" value={note} onChange={(e) => setNote(e.target.value)} placeholder="选填" maxLength={600} />
+          <Input id="note" value={note} onChange={(e) => setNote(e.target.value)} placeholder="选填，例如 在机场门店充的" maxLength={600} />
         </FormField>
         {error && <p className="text-sm text-destructive">{error}</p>}
       </FormBody>
-      <FormFooter pending={pending} submitLabel={log ? '保存' : '记录'} onDelete={remove} deleteWarning={log?.expenseId ? '关联的信用卡消费会一起删除' : undefined} />
+      <FormFooter pending={pending} submitLabel={log ? '保存记录' : '添加记录'} onDelete={remove} deleteLabel="删除这条记录" deleteWarning={log?.expenseId ? '这条记录对应的信用卡消费会一起删除，无法恢复' : '删除后无法恢复'} />
     </form>
   )
 }

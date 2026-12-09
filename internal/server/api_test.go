@@ -23,6 +23,13 @@ func TestExpenseDate(t *testing.T) {
 	}
 }
 
+// fakeRates adapts a plain function to rateBook.
+type fakeRates func(ctx context.Context, base, date string) (map[string]fx.Quote, error)
+
+func (f fakeRates) For(ctx context.Context, base, date string) (map[string]fx.Quote, error) {
+	return f(ctx, base, date)
+}
+
 func TestAPIKeysAndExpenses(t *testing.T) {
 	db, err := store.Open(filepath.Join(t.TempDir(), "api.db"))
 	if err != nil {
@@ -142,13 +149,13 @@ func TestAPIKeysAndExpenses(t *testing.T) {
 
 	// The browser's revision is stale now; the server kept every write and the wallet is still valid.
 	stored, _, _ := server{db: db}.loadWallet(1)
-	if len(stored.Expenses) != 2+5 || !stored.Valid() {
+	if len(stored.Expenses) != 2+5 || stored.Validate() != nil {
 		t.Fatalf("stored %d expenses", len(stored.Expenses))
 	}
 	call(anon, "DELETE", "/api/v1/expenses/"+same.ID, "", token, 200)
 	call(anon, "DELETE", "/api/v1/expenses/"+same.ID, "", token, 404)
 	call(anon, "DELETE", "/api/v1/expenses/e2", "", token, 200) // the SIM top-up it paid for stays, unlinked
-	if after, _, _ := (server{db: db}).loadWallet(1); after.Sims[0].Logs[1].ExpenseID != "" || !after.Valid() {
+	if after, _, _ := (server{db: db}).loadWallet(1); after.Sims[0].Logs[1].ExpenseID != "" || after.Validate() != nil {
 		t.Fatalf("top-up still linked: %+v", after.Sims[0].Logs[1])
 	}
 

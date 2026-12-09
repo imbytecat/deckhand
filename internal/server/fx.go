@@ -20,21 +20,14 @@ func (s server) fx(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	base, date := q.Get("base"), q.Get("date")
 	if !wallet.UnitOK(base) || !wallet.DateOK(date) {
-		fail(w, 400, "汇率币种或日期无效")
+		fail(w, 400, "查询汇率的币种或日期无效")
 		return
 	}
 	quotes, err := s.rates.For(r.Context(), base, date)
 	if err != nil {
-		fail(w, 502, "暂时无法获取参考汇率")
+		fail(w, 502, "参考汇率暂时获取不到，可以直接填写入账金额")
 		return
 	}
 	w.Header().Set("Cache-Control", "private, max-age=600")
 	reply(w, 200, quotes)
-}
-
-// fakeRates adapts a plain function to rateBook in tests.
-type fakeRates func(ctx context.Context, base, date string) (map[string]fx.Quote, error)
-
-func (f fakeRates) For(ctx context.Context, base, date string) (map[string]fx.Quote, error) {
-	return f(ctx, base, date)
 }

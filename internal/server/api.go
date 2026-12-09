@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"deckhand/internal/wallet"
 )
@@ -23,7 +24,7 @@ type statusError struct {
 
 func (e statusError) Error() string { return e.message }
 
-var errConflict = statusError{409, "卡包正在被其他请求修改，请稍后重试"}
+var errConflict = statusError{409, "数据正在被其他请求修改，请稍后重试"}
 
 // newID matches the ids the web client generates (24 hex characters).
 func newID() string {
@@ -142,9 +143,9 @@ func findCard(cards []wallet.Card, key string) (wallet.Card, error) {
 	case 1:
 		return hits[0], nil
 	case 0:
-		return wallet.Card{}, statusError{404, "找不到卡片：" + key + "（填卡片 ID 或卡号后四位）"}
+		return wallet.Card{}, statusError{404, "找不到 card 对应的卡片：" + key + "（填 GET /api/v1/cards 返回的 id，或卡号后四位）"}
 	default:
-		return wallet.Card{}, statusError{409, "尾号 " + key + " 对应多张卡，请改用卡片 ID"}
+		return wallet.Card{}, statusError{409, "卡号后四位 " + key + " 对应多张卡，card 请改填 GET /api/v1/cards 返回的 id"}
 	}
 }
 
@@ -155,8 +156,15 @@ func (s server) apiCreateExpense(w http.ResponseWriter, r *http.Request, a accou
 	}
 	name := strings.TrimSpace(in.Name)
 	date, ok := expenseDate(strings.TrimSpace(in.Date))
-	if name == "" || len(name) > 240 || !ok || len(in.Ref) > 128 {
-		fail(w, 400, "请提供消费说明 name，日期 date 须为 YYYY-MM-DD 或 RFC 3339，ref 不超过 128 字节")
+	switch {
+	case name == "" || utf8.RuneCountInString(name) > 240:
+		fail(w, 400, "name 不能为空，最多 240 个字")
+		return
+	case !ok:
+		fail(w, 400, "date 要写成 YYYY-MM-DD（如 2026-07-01）或带时区的 RFC 3339 时间（如 2026-07-01T12:30:00+08:00）")
+		return
+	case len(in.Ref) > 128:
+		fail(w, 400, "ref 最多 128 个字符")
 		return
 	}
 	var saved wallet.Expense
@@ -179,7 +187,7 @@ func (s server) apiCreateExpense(w http.ResponseWriter, r *http.Request, a accou
 		if person := strings.TrimSpace(in.Person); person != "" {
 			i := slices.IndexFunc(doc.Split.People, func(p wallet.Person) bool { return p.ID == person || p.Name == person })
 			if i < 0 {
-				return statusError{404, "找不到分账成员：" + person}
+				return statusError{404, "找不到 person 对应的分账成员：" + person + "（填成员的名字）"}
 			}
 			e.Shares = []wallet.Share{{PersonID: doc.Split.People[i].ID, Amount: e.Settled}}
 		}
@@ -212,11 +220,11 @@ func (s server) buildExpense(r *http.Request, card wallet.Card, in expenseInput,
 		}
 	}
 	if !wallet.UnitOK(from) || !slices.Contains(card.Currencies, to) {
-		return wallet.Expense{}, statusError{400, "币种无效，入账账户 account 须是这张卡的结算币种：" + strings.Join(card.Currencies, "、")}
+		return wallet.Expense{}, statusError{400, "currency 或 account 无效：currency 要是 3 位币种代码（如 USD），account 须是这张卡的结算币种（" + strings.Join(card.Currencies, "、") + "）"}
 	}
 	original, ok := wallet.ParseMinor(string(in.Amount), from)
 	if !ok || original == 0 {
-		return wallet.Expense{}, statusError{400, "金额 amount 无效"}
+		return wallet.Expense{}, statusError{400, "amount 无效：要填大于 0 的数字，小数位不超过该币种的位数，例如 12.50"}
 	}
 	e := wallet.Expense{ID: newID(), CardID: card.ID, Name: name, Date: date, From: from, To: to, Original: original, Settled: original, Rate: "1", RateDate: date, Source: "same", Ref: in.Ref}
 	if e.Ref == "" {
@@ -228,19 +236,19 @@ func (s server) buildExpense(r *http.Request, card wallet.Card, in expenseInput,
 		settled, ok := wallet.ParseMinor(string(in.Settled), to)
 		rate, found := wallet.RateFor(original, settled, from, to)
 		if !ok || !found {
-			return wallet.Expense{}, statusError{400, "入账金额 settled 无效"}
+			return wallet.Expense{}, statusError{400, "settled 无效：要填账单上的入账金额（大于 0 的数字，小数位不超过入账币种的位数），例如 12.50"}
 		}
 		e.Settled, e.Rate, e.Source = settled, rate, "manual"
 	default:
 		quotes, err := s.rates.For(r.Context(), from, date)
 		quote, found := quotes[to]
 		if err != nil || !found {
-			return wallet.Expense{}, statusError{422, "暂无 " + from + "/" + to + " 参考汇率，请提供实际入账金额 settled"}
+			return wallet.Expense{}, statusError{422, "暂无 " + from + "/" + to + " 参考汇率，请在 settled 里填账单上的实际入账金额"}
 		}
 		e.Rate = wallet.DecimalRate(quote.Rate)
 		e.Settled, ok = wallet.ConvertMinor(original, from, to, e.Rate)
 		if !ok {
-			return wallet.Expense{}, statusError{422, "参考汇率无效，请提供实际入账金额 settled"}
+			return wallet.Expense{}, statusError{422, "参考汇率无效，请在 settled 里填账单上的实际入账金额"}
 		}
 		e.RateDate, e.Source = quote.Date, "market"
 	}
@@ -251,7 +259,7 @@ func (s server) apiDeleteExpense(w http.ResponseWriter, r *http.Request, a accou
 	id := r.PathValue("id")
 	err := s.updateWallet(a.ID, func(doc *wallet.Wallet) error {
 		if !doc.RemoveExpense(id) {
-			return statusError{404, "找不到这笔消费"}
+			return statusError{404, "找不到这笔消费，可能已被删除"}
 		}
 		return nil
 	})

@@ -1,10 +1,15 @@
 package server
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -57,14 +62,13 @@ type adminUser struct {
 	ID    int64  `json:"id"`
 	Email string `json:"email"`
 	Admin bool   `json:"admin"`
-	// LastSeen is the last sign-in within the session lifetime, or 0.
+	// LastSeen is when the account last signed in, or 0 if it never has.
 	LastSeen int64 `json:"lastSeen"`
 }
 
 func (s server) adminUsers(w http.ResponseWriter, _ *http.Request, _ account) {
-	rows, err := s.db.Query(`SELECT a.id,a.email,EXISTS(SELECT 1 FROM admins d WHERE d.user_id=a.id),
-	  COALESCE((SELECT max(expires) FROM sessions s WHERE s.user_id=a.id AND s.expires>?),0)
-	  FROM accounts a ORDER BY a.id`, time.Now().Unix())
+	rows, err := s.db.Query(`SELECT a.id,a.email,EXISTS(SELECT 1 FROM admins d WHERE d.user_id=a.id),a.last_login
+	  FROM accounts a ORDER BY a.id`)
 	if err != nil {
 		internal(w, err)
 		return
@@ -77,9 +81,6 @@ func (s server) adminUsers(w http.ResponseWriter, _ *http.Request, _ account) {
 			internal(w, err)
 			return
 		}
-		if u.LastSeen > 0 {
-			u.LastSeen -= sessionTTL
-		}
 		users = append(users, u)
 	}
 	if err = rows.Err(); err != nil {
@@ -89,8 +90,9 @@ func (s server) adminUsers(w http.ResponseWriter, _ *http.Request, _ account) {
 	reply(w, 200, users)
 }
 
-// createUser opens an account for someone, which matters once public registration is closed.
-// With email it sends a link to set a password; otherwise the administrator gets a temporary password to pass on.
+// createUser opens an account for someone, which matters once public registration is closed. The
+// new user sets a password through a one-time link: emailed when mail is set up, otherwise given
+// to the administrator to pass on.
 func (s server) createUser(w http.ResponseWriter, r *http.Request, a account) {
 	var in struct{ Email string }
 	if !readBody(w, r, &in) {
@@ -98,7 +100,7 @@ func (s server) createUser(w http.ResponseWriter, r *http.Request, a account) {
 	}
 	email := strings.ToLower(strings.TrimSpace(in.Email))
 	if !validAddress(email) {
-		fail(w, 400, "请输入有效的邮箱")
+		fail(w, 400, "邮箱格式不对，请检查后重新输入")
 		return
 	}
 	cfg, err := s.settings()
@@ -120,7 +122,7 @@ func (s server) createUser(w http.ResponseWriter, r *http.Request, a account) {
 	defer tx.Rollback()
 	id, err := createAccount(tx, email, hash)
 	if errors.Is(err, errTaken) {
-		fail(w, 409, "该邮箱已注册")
+		fail(w, 409, "这个邮箱已经有账户了")
 		return
 	}
 	if err == nil {
@@ -152,24 +154,31 @@ func (s server) setRole(w http.ResponseWriter, r *http.Request, _ account) {
 		return
 	}
 	id := userID(r)
-	var exists int
-	if err := s.db.QueryRow("SELECT count(*) FROM accounts WHERE id=?", id).Scan(&exists); err != nil || exists == 0 {
-		fail(w, 404, "找不到这个用户")
+	var exists bool
+	if err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?)", id).Scan(&exists); err != nil {
+		internal(w, err)
 		return
 	}
-	var err error
+	if !exists {
+		fail(w, 404, "找不到这个用户，可能已被删除")
+		return
+	}
 	if in.Admin {
-		_, err = s.db.Exec("INSERT INTO admins(user_id) VALUES(?) ON CONFLICT DO NOTHING", id)
-	} else {
-		var admins int
-		if err = s.db.QueryRow("SELECT count(*) FROM admins WHERE user_id<>?", id).Scan(&admins); err == nil && admins == 0 {
-			fail(w, 409, "至少要保留一位管理员")
+		if _, err := s.db.Exec("INSERT INTO admins(user_id) VALUES(?) ON CONFLICT DO NOTHING", id); err != nil {
+			internal(w, err)
 			return
 		}
-		_, err = s.db.Exec("DELETE FROM admins WHERE user_id=?", id)
+		reply(w, 200, struct{}{})
+		return
 	}
+	// One statement, so two administrators removing each other at the same moment cannot leave none.
+	res, err := s.db.Exec("DELETE FROM admins WHERE user_id=? AND EXISTS(SELECT 1 FROM admins WHERE user_id<>?)", id, id)
 	if err != nil {
 		internal(w, err)
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 && s.isAdmin(id) {
+		fail(w, 409, "至少要保留一位管理员：请先把其他人设为管理员")
 		return
 	}
 	reply(w, 200, struct{}{})
@@ -180,12 +189,17 @@ func (s server) setRole(w http.ResponseWriter, r *http.Request, _ account) {
 func (s server) adminReset(w http.ResponseWriter, r *http.Request, a account) {
 	id := userID(r)
 	if id == a.ID {
-		fail(w, 400, "要修改自己的密码，请到“设置”里操作")
+		fail(w, 400, "要修改自己的密码，请到「设置」里操作")
 		return
 	}
 	var email string
-	if err := s.db.QueryRow("SELECT email FROM accounts WHERE id=?", id).Scan(&email); err != nil {
-		fail(w, 404, "找不到这个用户")
+	err := s.db.QueryRow("SELECT email FROM accounts WHERE id=?", id).Scan(&email)
+	if errors.Is(err, sql.ErrNoRows) {
+		fail(w, 404, "找不到这个用户，可能已被删除")
+		return
+	}
+	if err != nil {
+		internal(w, err)
 		return
 	}
 	cfg, err := s.settings()
@@ -201,8 +215,10 @@ func (s server) adminReset(w http.ResponseWriter, r *http.Request, a account) {
 	reply(w, 200, s.deliverLink(r.Context(), cfg, "/reset/"+token, mail.ResetEmail(cfg.SiteURL, email, token, "24 小时")))
 }
 
-// adminBackup downloads a consistent snapshot of the whole database. Copying the file of a
-// running server can catch a write halfway; VACUUM INTO cannot.
+// adminBackup downloads everything the server keeps as one .tar.gz: a snapshot of the database and
+// the image files. Copying the database of a running server can catch a write halfway; VACUUM INTO
+// cannot. Images are added after the snapshot and are never changed or removed, so every picture
+// the snapshot refers to is in the archive.
 func (s server) adminBackup(w http.ResponseWriter, r *http.Request, _ account) {
 	dir, err := os.MkdirTemp("", "deckhand-backup-")
 	if err != nil {
@@ -210,26 +226,60 @@ func (s server) adminBackup(w http.ResponseWriter, r *http.Request, _ account) {
 		return
 	}
 	defer os.RemoveAll(dir)
-	path := filepath.Join(dir, "backup.db")
-	if _, err = s.db.ExecContext(r.Context(), "VACUUM INTO ?", path); err != nil {
+	snapshot := filepath.Join(dir, "deckhand.db")
+	if _, err = s.db.ExecContext(r.Context(), "VACUUM INTO ?", snapshot); err != nil {
 		internal(w, err)
 		return
 	}
+	// A large archive takes longer to send than the server allows for an ordinary answer.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Minute))
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Disposition", `attachment; filename="deckhand-`+time.Now().Format("20060102-150405")+`.tar.gz"`)
+	zw := gzip.NewWriter(w)
+	tw := tar.NewWriter(zw)
+	err = addFile(tw, "deckhand.db", snapshot)
+	if err == nil {
+		err = s.images.Walk(func(name string, f fs.File) error { return addEntry(tw, "images/"+name, f) })
+	}
+	if err == nil {
+		err = tw.Close()
+	}
+	if err == nil {
+		err = zw.Close()
+	}
+	if err != nil {
+		// The answer has started, so the client sees a cut-off download rather than an error.
+		slog.Error("backup", "err", err)
+	}
+}
+
+// addFile adds the file at path to an archive under name.
+func addFile(tw *tar.Writer, name, path string) error {
 	f, err := os.Open(path)
 	if err != nil {
-		internal(w, err)
-		return
+		return err
 	}
 	defer f.Close()
-	w.Header().Set("Content-Type", "application/vnd.sqlite3")
-	w.Header().Set("Content-Disposition", `attachment; filename="deckhand-`+time.Now().Format("20060102-150405")+`.db"`)
-	http.ServeContent(w, r, "", time.Time{}, f)
+	return addEntry(tw, name, f)
+}
+
+// addEntry adds one open file to an archive under name.
+func addEntry(tw *tar.Writer, name string, f fs.File) error {
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if err = tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: info.Size(), ModTime: info.ModTime(), Typeflag: tar.TypeReg}); err != nil {
+		return err
+	}
+	_, err = io.Copy(tw, f)
+	return err
 }
 
 func (s server) adminDeleteUser(w http.ResponseWriter, r *http.Request, a account) {
 	id := userID(r)
 	if id == a.ID {
-		fail(w, 400, "要删除自己的账户，请到“设置”里操作")
+		fail(w, 400, "要删除自己的账户，请到「设置」里操作")
 		return
 	}
 	res, err := s.db.Exec("DELETE FROM accounts WHERE id=?", id)
@@ -238,7 +288,7 @@ func (s server) adminDeleteUser(w http.ResponseWriter, r *http.Request, a accoun
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		fail(w, 404, "找不到这个用户")
+		fail(w, 404, "找不到这个用户，可能已被删除")
 		return
 	}
 	reply(w, 200, struct{}{})
@@ -250,7 +300,7 @@ func MakeAdmin(db *sql.DB, email string) error {
 	var id int64
 	err := db.QueryRow("SELECT id FROM accounts WHERE email=?", email).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("找不到账户 %s", email)
+		return fmt.Errorf("找不到账户 %s，请检查邮箱有没有拼错", email)
 	}
 	if err == nil {
 		_, err = db.Exec("INSERT INTO admins(user_id) VALUES(?) ON CONFLICT DO NOTHING", id)

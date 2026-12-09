@@ -6,7 +6,8 @@ import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { usePasswordReset } from '@/lib/api'
-import { AuthFrame } from './login'
+import { passwordOk, passwordSchema } from '@/lib/password'
+import { AuthFrame } from './frame'
 
 /** Opened from the reset email; works whether or not this browser is signed in. */
 export function ResetPage() {
@@ -16,7 +17,7 @@ export function ResetPage() {
   const [password, setPassword] = useState('')
   const [again, setAgain] = useState('')
   const mismatch = again !== '' && again !== password
-  const short = password !== '' && password.length < 8
+  const problem = password === '' ? undefined : passwordSchema.safeParse(password).error?.issues[0].message
   return (
     <AuthFrame>
       <form
@@ -40,19 +41,19 @@ export function ResetPage() {
           <p className="text-sm text-muted-foreground">设置后会直接登录，其他设备上的登录会失效。</p>
         </div>
         <FieldGroup>
-          <Field data-invalid={short || undefined}>
+          <Field data-invalid={!!problem || undefined}>
             <FieldLabel htmlFor="reset-password">新密码</FieldLabel>
             <Input id="reset-password" type="password" autoComplete="new-password" autoFocus placeholder="至少 8 个字符" value={password} onChange={(e) => setPassword(e.target.value)} />
-            {short && <FieldError>至少 8 个字符</FieldError>}
+            {problem && <FieldError>{problem}</FieldError>}
           </Field>
           <Field data-invalid={mismatch || undefined}>
-            <FieldLabel htmlFor="reset-again">再输入一次</FieldLabel>
+            <FieldLabel htmlFor="reset-again">确认新密码</FieldLabel>
             <Input id="reset-again" type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} />
-            {mismatch && <FieldError>两次输入的密码不一致</FieldError>}
+            {mismatch && <FieldError>「确认新密码」和「新密码」不一致，请重新输入</FieldError>}
           </Field>
         </FieldGroup>
         {reset.error && <p className="text-sm text-destructive">{reset.error.message}</p>}
-        <Button type="submit" size="lg" className="w-full" disabled={password.length < 8 || password !== again || reset.isPending}>
+        <Button type="submit" size="lg" className="w-full" disabled={!passwordOk(password) || password !== again || reset.isPending}>
           {reset.isPending && <Spinner />}
           保存并登录
         </Button>

@@ -2,7 +2,7 @@ import { daysUntil, today, type ISODate } from '@/lib/dates'
 import { money } from '@/lib/money'
 import { feeDates, statementPrompts } from './billing'
 import type { Card, Sim, SimLogKind, Wallet } from './model'
-import { measure, needText, progress } from './perks'
+import { measure, needText, progress, type Tone } from './perks'
 import { activePlans, keepAdvice, keepState, simLabel, suggestedKind } from './sims'
 
 export type AgendaKind = 'bill' | 'statement' | 'quota' | 'goal' | 'fee' | 'keep' | 'plan'
@@ -14,9 +14,9 @@ export type AgendaItem = {
   detail: string
   card?: Card
   sim?: Sim
-  tone: 'danger' | 'warn' | 'info' | 'muted'
+  tone: Exclude<Tone, 'ok'>
   /** What the row links to. */
-  target: { cardId?: string; billId?: string; perkId?: string; simId?: string; logKind?: SimLogKind }
+  target: { billId?: string; perkId?: string; logKind?: SimLogKind }
 }
 
 /** Everything that needs attention soon, oldest first. */
@@ -40,8 +40,8 @@ export function agenda(w: Wallet, on: ISODate = today()): AgendaItem[] {
     items.push({
       key: 'statement-' + p.card.id, kind: 'statement', date: p.statement, card: p.card,
       title: '录入本期账单',
-      detail: p.spend.length ? `本期已记 ${p.spend.reduce((n, s) => n + s.count, 0)} 笔，合计 ${p.spend.map((s) => money(s.amount, s.currency)).join(' + ')}` : '账单日已过，金额待补',
-      tone: 'muted', target: { cardId: p.card.id },
+      detail: p.spend.length ? `本期已记 ${p.spend.reduce((n, s) => n + s.count, 0)} 笔，合计 ${p.spend.map((s) => money(s.amount, s.currency)).join(' + ')}` : '已出账，本期账单金额待录入',
+      tone: 'muted', target: {},
     })
   }
   for (const c of w.cards) {
@@ -50,7 +50,7 @@ export function agenda(w: Wallet, on: ISODate = today()): AgendaItem[] {
       items.push({
         key: 'fee-' + c.id, kind: 'fee', date: fee.next.date, card: c,
         title: c.fee === null ? '年费待核实' : '年费 ' + money(c.fee, c.currencies[0]),
-        detail: `${daysUntil(fee.next.date, on)} 天后扣费`, tone: 'warn', target: { cardId: c.id },
+        detail: daysUntil(fee.next.date, on) === 0 ? '今天扣年费' : `${daysUntil(fee.next.date, on)} 天后扣年费`, tone: 'warn', target: {},
       })
     }
   }
@@ -69,7 +69,7 @@ export function agenda(w: Wallet, on: ISODate = today()): AgendaItem[] {
     if (p.type === 'goal' && !pr.done && (pr.reached || pr.daysLeft <= 45)) {
       items.push({
         key: 'perk-' + p.id, kind: 'goal', date: pr.window.end, card: first, title: p.name,
-        detail: pr.reached ? '已达标，确认后标记兑现' : needText(p, pr),
+        detail: pr.reached ? '已达标，领取奖励后记得标记兑现' : needText(p, pr),
         tone: pr.reached ? 'info' : pr.daysLeft <= 14 ? 'danger' : 'warn',
         target: { perkId: p.id },
       })
@@ -87,7 +87,7 @@ export function agenda(w: Wallet, on: ISODate = today()): AgendaItem[] {
         key: 'keep-' + s.id, kind: 'keep', date: deadline!, sim: s, title: simLabel(s) + ' 保号',
         detail: keepAdvice(s, state, on) + verifies,
         tone: phase === 'lost' ? 'muted' : phase === 'due' && days! > 3 ? 'warn' : 'danger',
-        target: { simId: s.id, ...(phase !== 'lost' && { logKind: suggestedKind(s.keep) }) },
+        target: phase === 'lost' ? {} : { logKind: suggestedKind(s.keep) },
       })
     }
     if (phase === 'closed') continue
@@ -95,7 +95,7 @@ export function agenda(w: Wallet, on: ISODate = today()): AgendaItem[] {
       if (!p.started || p.days > 2) continue
       items.push({
         key: 'plan-' + p.log.id, kind: 'plan', date: p.log.end, sim: s, title: p.log.name,
-        detail: `${simLabel(s)} · ${p.days ? `${p.days} 天后` : '今天'}到期`, tone: 'info', target: { simId: s.id },
+        detail: `${simLabel(s)} · ${p.days ? `${p.days} 天后` : '今天'}到期`, tone: 'info', target: {},
       })
     }
   }

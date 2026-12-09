@@ -9,21 +9,21 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 
 	"deckhand/internal/carriers"
+	"deckhand/internal/media"
 	"deckhand/internal/store"
 )
 
 type fakeCarriers struct {
-	down bool
-	// saved holds what users picked, like the real directory's copies.
-	saved *sync.Map
+	down  *atomic.Bool
+	icons *atomic.Int64 // icons downloaded
 }
 
 func (f fakeCarriers) Search(_ context.Context, region, name string) ([]carriers.Match, error) {
-	if f.down {
+	if f.down.Load() {
 		return nil, errors.New("upstream down")
 	}
 	if region != "GB" || name != "giffgaff" {
@@ -33,37 +33,14 @@ func (f fakeCarriers) Search(_ context.Context, region, name string) ([]carriers
 }
 
 func (f fakeCarriers) Icon(_ context.Context, ref string) ([]byte, error) {
-	if data, ok := f.savedIcon(ref); ok {
-		return data, nil
-	}
 	switch {
-	case f.down:
+	case f.down.Load():
 		return nil, errors.New("upstream down")
 	case ref == "234/giffgaff":
+		f.icons.Add(1)
 		return []byte("\x89PNG\r\n\x1a\nfake"), nil
 	}
 	return nil, carriers.ErrNotFound
-}
-
-// Save stores a copy of the icon, like the real directory does in its cache.
-func (f fakeCarriers) Save(ctx context.Context, ref string) ([]byte, error) {
-	data, err := f.Icon(ctx, ref)
-	if err == nil && f.saved != nil {
-		f.saved.Store(ref, data)
-	}
-	return data, err
-}
-
-// Icon answers from the saved copy first, as the real directory does.
-func (f fakeCarriers) savedIcon(ref string) ([]byte, bool) {
-	if f.saved == nil {
-		return nil, false
-	}
-	data, ok := f.saved.Load(ref)
-	if !ok {
-		return nil, false
-	}
-	return data.([]byte), true
 }
 
 func TestCarrierRoutes(t *testing.T) {
@@ -72,16 +49,13 @@ func TestCarrierRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	saved := &sync.Map{}
-	good := httptest.NewServer(server{db: db, carriers: fakeCarriers{saved: saved}}.handler())
-	broken := httptest.NewServer(server{db: db, carriers: fakeCarriers{down: true, saved: saved}}.handler())
-	defer good.Close()
-	defer broken.Close()
+	upstream := fakeCarriers{down: &atomic.Bool{}, icons: &atomic.Int64{}}
+	srv := imageServer(t, server{db: db, carriers: upstream})
 	jar, _ := cookiejar.New(nil)
 	user := &http.Client{Jar: jar}
-	get := func(c *http.Client, base, path string, want int) (*http.Response, string) {
+	get := func(c *http.Client, path string, want int) (*http.Response, string) {
 		t.Helper()
-		res, err := c.Get(base + path)
+		res, err := c.Get(srv.URL + path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -93,54 +67,73 @@ func TestCarrierRoutes(t *testing.T) {
 		return res, string(raw)
 	}
 
-	get(http.DefaultClient, good.URL, "/api/carriers?region=GB&name=giffgaff", 401)
-	get(http.DefaultClient, good.URL, "/api/carriers/icons/234/giffgaff", 401)
-	res, err := user.Post(good.URL+"/api/register", "application/json", strings.NewReader(`{"email":"sim@example.test","password":"test-password"}`))
+	get(http.DefaultClient, "/api/carriers?region=GB&name=giffgaff", 401)
+	get(http.DefaultClient, "/api/carriers/icons/234/giffgaff", 401)
+	res, err := user.Post(srv.URL+"/api/register", "application/json", strings.NewReader(`{"email":"sim@example.test","password":"test-password"}`))
 	if err != nil || res.StatusCode != 200 {
 		t.Fatalf("register: %v %v", err, res)
 	}
 	res.Body.Close()
-	// Cookies are not scoped by port, so the session also works against the second server on the same database.
 
-	if _, body := get(user, good.URL, "/api/carriers?region=GB&name=giffgaff", 200); body != `[{"icon":"234/giffgaff","name":"giffgaff"}]`+"\n" {
+	if _, body := get(user, "/api/carriers?region=GB&name=giffgaff", 200); body != `[{"icon":"234/giffgaff","name":"giffgaff"}]`+"\n" {
 		t.Fatalf("search %q", body)
 	}
-	if _, body := get(user, good.URL, "/api/carriers?region=ZZ", 200); body != "[]\n" {
+	if _, body := get(user, "/api/carriers?region=ZZ", 200); body != "[]\n" {
 		t.Fatalf("empty search %q", body)
 	}
-	res, body := get(user, good.URL, "/api/carriers/icons/234/giffgaff", 200)
+	res, body := get(user, "/api/carriers/icons/234/giffgaff", 200)
 	if res.Header.Get("Content-Type") != "image/png" || res.Header.Get("Cache-Control") != "private, max-age=604800" || !strings.HasPrefix(body, "\x89PNG") {
 		t.Fatalf("icon response %v %q", res.Header, body)
 	}
-	get(user, good.URL, "/api/carriers/icons/234/Giffgaff", 404)
-	get(user, good.URL, "/api/carriers/icons/234/unknown", 404)
-	get(user, good.URL, "/api/carriers/icons/..%2Fetc/passwd", 404)
+	get(user, "/api/carriers/icons/234/Giffgaff", 404)
+	get(user, "/api/carriers/icons/234/unknown", 404)
+	get(user, "/api/carriers/icons/..%2Fetc/passwd", 404)
 
-	// Picking an icon saves a copy of it, which the SIM form asks for.
-	put := func(c *http.Client, base, path string, want int) {
-		t.Helper()
-		req, _ := http.NewRequest("PUT", base+path, nil)
-		res, err := c.Do(req)
+	// The icon was downloaded once and is served from the stored copy from then on, even when the
+	// icon site is gone; an icon never served needs the site.
+	upstream.down.Store(true)
+	if _, body = get(user, "/api/carriers/icons/234/giffgaff", 200); !strings.HasPrefix(body, "\x89PNG") || upstream.icons.Load() != 1 {
+		t.Fatalf("stored icon %q, %d downloads", body, upstream.icons.Load())
+	}
+	get(user, "/api/carriers/icons/999/other", 502)
+	if _, body = get(user, "/api/carriers?region=GB&name=giffgaff", 502); !strings.Contains(body, "可以先不选图标") {
+		t.Fatalf("search failure %q", body)
+	}
+}
+
+// A later run with another server process still has the icon: it is a file with the images.
+func TestCarrierIconsOutliveTheProcess(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "carriers.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	dir := t.TempDir()
+	open := func(down bool) *httptest.Server {
+		images, err := media.Open(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer res.Body.Close()
-		if res.StatusCode != want {
-			t.Fatalf("PUT %s: %d, want %d", path, res.StatusCode, want)
+		upstream := fakeCarriers{down: &atomic.Bool{}, icons: &atomic.Int64{}}
+		upstream.down.Store(down)
+		srv := httptest.NewServer(server{db: db, images: images, carriers: upstream}.handler())
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	first, second := open(false), open(true)
+	jar, _ := cookiejar.New(nil)
+	user := &http.Client{Jar: jar}
+	res, err := user.Post(first.URL+"/api/register", "application/json", strings.NewReader(`{"email":"sim@example.test","password":"test-password"}`))
+	if err != nil || res.StatusCode != 200 {
+		t.Fatalf("register: %v %v", err, res)
+	}
+	res.Body.Close()
+	for _, base := range []string{first.URL, second.URL} {
+		// Cookies are not scoped by port, so the session works against both servers.
+		res, err := user.Get(base + "/api/carriers/icons/234/giffgaff")
+		if err != nil || res.StatusCode != 200 {
+			t.Fatalf("%s: %v %v", base, err, res)
 		}
+		res.Body.Close()
 	}
-	put(http.DefaultClient, good.URL, "/api/carriers/icons/234/giffgaff", 401)
-	put(user, good.URL, "/api/carriers/icons/234/giffgaff", 200)
-	// Asking again now comes from the saved copy, which the broken server still serves.
-	if _, body := get(user, broken.URL, "/api/carriers/icons/234/giffgaff", 200); !strings.HasPrefix(body, "\x89PNG") {
-		t.Fatalf("saved icon %q", body)
-	}
-	put(user, good.URL, "/api/carriers/icons/234/Giffgaff", 404)
-	put(user, broken.URL, "/api/carriers/icons/999/other", 502)
-
-	if _, body := get(user, broken.URL, "/api/carriers?region=GB&name=giffgaff", 502); !strings.Contains(body, "运营商图标暂时无法获取") {
-		t.Fatalf("search failure %q", body)
-	}
-	// The icon this account saved earlier is still served; one never saved needs the icon site.
-	get(user, broken.URL, "/api/carriers/icons/999/other", 502)
 }

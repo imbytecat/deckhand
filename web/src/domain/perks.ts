@@ -1,11 +1,18 @@
-import { daysUntil, shiftDays, shiftMonths, today, type ISODate } from '@/lib/dates'
+import { daysUntil, indexFrom, nthDate, shiftDays, today, type ISODate } from '@/lib/dates'
 import { money } from '@/lib/money'
-import type { Cadence, Card, Expense, Perk, PerkIcon, PerkSpec, Wallet } from './model'
+import { modify, uid, type Cadence, type Card, type Expense, type Perk, type PerkIcon, type PerkLog, type PerkSpec, type PerkType, type Wallet } from './model'
 
 type Period = { start: ISODate; end: ISODate }
 
 const cadenceMonths: Record<Exclude<Cadence, 'none'>, number> = { month: 1, quarter: 3, half: 6, year: 12 }
 export const cadenceName: Record<Cadence, string> = { none: '一次性', month: '每月', quarter: '每季', half: '每半年', year: '每年' }
+/** What each kind of perk is called, in full and in a word. */
+export const perkTypeName: Record<PerkType, { full: string; short: string }> = {
+  quota: { full: '可用额度', short: '额度' },
+  goal: { full: '达标任务', short: '任务' },
+  info: { full: '保障与服务', short: '服务' },
+}
+
 const periodName: Record<Cadence, string> = { none: '活动期', month: '本月', quarter: '本季', half: '本半年', year: '本年' }
 
 /**
@@ -14,12 +21,9 @@ const periodName: Record<Cadence, string> = { none: '活动期', month: '本月'
  */
 export function periodAt(anchor: ISODate, cadence: Cadence, on: ISODate): Period | null {
   if (cadence === 'none') return null
-  const n = cadenceMonths[cadence]
-  const [ay, am] = anchor.split('-').map(Number)
-  const [y, m] = on.split('-').map(Number)
-  let k = Math.floor(((y - ay) * 12 + (m - am)) / n)
-  if (shiftMonths(anchor, k * n) > on) k -= 1
-  return { start: shiftMonths(anchor, k * n), end: shiftDays(shiftMonths(anchor, (k + 1) * n), -1) }
+  const step = { every: cadenceMonths[cadence], unit: 'month' } as const
+  const k = indexFrom(anchor, step, on, true) - 1
+  return { start: nthDate(anchor, k, step), end: shiftDays(nthDate(anchor, k + 1, step), -1) }
 }
 
 /** Calendar periods align to January 1; card periods to the first linked card's anniversary. */
@@ -32,7 +36,7 @@ function anchorOf(perk: Pick<Perk, 'anchor' | 'cardIds' | 'start'>, cards: Card[
 type PerkWindow = Period & { state: 'upcoming' | 'active' | 'ended' }
 
 /** The current period clipped to the perk's own start and end dates. `end` is '' when open. */
-export function windowOf(perk: Perk, cards: Card[], on: ISODate = today()): PerkWindow {
+function windowOf(perk: Perk, cards: Card[], on: ISODate = today()): PerkWindow {
   const state = on < perk.start ? 'upcoming' : perk.end && on > perk.end ? 'ended' : 'active'
   const at = state === 'upcoming' ? perk.start : state === 'ended' ? perk.end : on
   const p = periodAt(anchorOf(perk, cards), perk.cadence, at)
@@ -47,6 +51,12 @@ export function spendIn(e: Expense, currency: string): number | null {
 }
 
 const within = (date: ISODate, p: Period) => date >= p.start && (!p.end || date <= p.end)
+/** The perk's own log entries inside a period, up to `on`. */
+const logsIn = (perk: Perk, p: Period, on: ISODate) => perk.logs.filter((l) => within(l.date, p) && l.date <= on)
+/** What a log entry uses of the allowance: its count, or its amount for a perk measured in money. */
+const logUse = (perk: Perk, l: PerkLog) => (perk.count > 0 ? l.count : l.amount)
+/** What a log entry delivered: the rough value of each use, or the amount itself. */
+const logValue = (perk: Perk, l: PerkLog) => (perk.count > 0 ? l.count * perk.value : l.amount)
 
 export type Progress = {
   window: PerkWindow
@@ -55,6 +65,8 @@ export type Progress = {
   amount: number
   /** goal + auto: expenses counted toward this window. */
   counted: Expense[]
+  /** goal + auto: expenses in the window the user left out. */
+  excluded: Expense[]
   /** goal + auto: expenses whose currency could not be matched. */
   unpriced: number
   done: boolean
@@ -75,16 +87,21 @@ export type Progress = {
 export function progress(perk: Perk, wallet: Pick<Wallet, 'cards' | 'expenses'>, on: ISODate = today()): Progress {
   const window = windowOf(perk, wallet.cards, on)
   const live = { start: window.start, end: window.end && window.end < on ? window.end : on }
-  const logs = perk.logs.filter((l) => within(l.date, live))
+  const logs = logsIn(perk, live, on)
   let count = logs.reduce((n, l) => n + l.count, 0)
   let amount = logs.reduce((n, l) => n + l.amount, 0)
   const done = logs.some((l) => l.done)
 
   const counted: Expense[] = []
+  const excluded: Expense[] = []
   let unpriced = 0
   if (perk.type === 'goal' && perk.auto && window.state !== 'upcoming') {
     for (const e of wallet.expenses) {
-      if (!perk.cardIds.includes(e.cardId) || !within(e.date, live) || perk.excluded.includes(e.id)) continue
+      if (!perk.cardIds.includes(e.cardId) || !within(e.date, live)) continue
+      if (perk.excluded.includes(e.id)) {
+        excluded.push(e)
+        continue
+      }
       const spend = spendIn(e, perk.currency)
       if (spend === null) {
         unpriced += 1
@@ -105,8 +122,7 @@ export function progress(perk: Perk, wallet: Pick<Wallet, 'cards' | 'expenses'>,
     const capLimit = byCount ? perk.cap.count : perk.cap.amount
     if (capLimit > 0) {
       const p = periodAt(anchorOf(perk, wallet.cards), perk.cap.cadence, on) ?? { start: perk.start, end: perk.end }
-      const capLogs = perk.logs.filter((l) => within(l.date, p) && l.date <= on)
-      const used = capLogs.reduce((n, l) => n + (byCount ? l.count : l.amount), 0)
+      const used = logsIn(perk, p, on).reduce((n, l) => n + logUse(perk, l), 0)
       cap = { used, limit: capLimit, period: p }
       left = Math.min(left, capLimit - used)
     }
@@ -118,12 +134,13 @@ export function progress(perk: Perk, wallet: Pick<Wallet, 'cards' | 'expenses'>,
     ...(perk.amount ? [amount >= perk.amount] : []),
   ]
   const reached = perk.type === 'goal' && checks.length > 0 && (perk.logic === 'all' ? checks.every(Boolean) : checks.some(Boolean))
-  const repeats = perk.cadence !== 'none' && window.end !== '' && (!perk.end || window.end < perk.end)
+  const repeats = perk.cadence !== 'none' && (!perk.end || window.end < perk.end)
   return {
     window,
     count,
     amount,
     counted,
+    excluded,
     unpriced,
     done,
     left,
@@ -133,7 +150,7 @@ export function progress(perk: Perk, wallet: Pick<Wallet, 'cards' | 'expenses'>,
     cap,
     resets: repeats ? shiftDays(window.end, 1) : '',
     daysLeft: window.end ? daysUntil(window.end, on) : null,
-    value: perk.type !== 'quota' ? 0 : byCount ? count * perk.value : amount,
+    value: perk.type === 'quota' ? logs.reduce((n, l) => n + logValue(perk, l), 0) : 0,
   }
 }
 
@@ -151,7 +168,7 @@ export function statusOf(perk: Perk, p: Progress): Status {
   if (perk.type === 'goal') {
     if (p.done) return { label: '已兑现', tone: 'ok' }
     if (p.reached) return { label: '已达标 · 待兑现', tone: 'info' }
-    if (p.window.state === 'ended' || (p.daysLeft !== null && p.daysLeft < 0)) return { label: '未达标', tone: 'danger' }
+    if (p.window.state === 'ended') return { label: '未达标', tone: 'danger' }
     return p.daysLeft !== null && p.daysLeft <= 30 ? { label: '即将截止', tone: 'warn' } : { label: '进行中', tone: 'muted' }
   }
   if (p.window.state === 'ended') return { label: '已结束', tone: 'muted' }
@@ -205,18 +222,43 @@ export function suggestIcon(name: string): PerkIcon {
   return iconRules.find(([re]) => re.test(name))?.[1] ?? 'other'
 }
 
-/** Orders perks so the ones that need attention come first. */
-export function byUrgency(w: Pick<Wallet, 'cards' | 'expenses'>) {
-  const rank = (perk: Perk, p: Progress) =>
-    p.window.state !== 'active' ? 3 : (perk.type === 'quota' && p.exhausted) || (perk.type === 'goal' && p.done) ? 2 : perk.type === 'goal' && p.reached ? 0 : 1
-  return (a: Perk, b: Perk) => {
-    const pa = progress(a, w), pb = progress(b, w)
-    return rank(a, pa) - rank(b, pb) || (pa.daysLeft ?? 9999) - (pb.daysLeft ?? 9999) || a.name.localeCompare(b.name)
+type Row = { perk: Perk; p: Progress }
+const rank = ({ perk, p }: Row) =>
+  p.window.state !== 'active' ? 3 : (perk.type === 'quota' && p.exhausted) || (perk.type === 'goal' && p.done) ? 2 : perk.type === 'goal' && p.reached ? 0 : 1
+const byRank = (a: Row, b: Row) => rank(a) - rank(b) || (a.p.daysLeft ?? 9999) - (b.p.daysLeft ?? 9999) || a.perk.name.localeCompare(b.perk.name)
+
+/** The perks, those that need attention first; progress is worked out once per perk. */
+export function perksByUrgency(w: Pick<Wallet, 'cards' | 'expenses'>, perks: Perk[]): Perk[] {
+  return perks.map((perk) => ({ perk, p: progress(perk, w) })).sort(byRank).map((r) => r.perk)
+}
+
+/**
+ * What can be acted on now: quotas that still have something left and goals that are neither reached nor
+ * redeemed (the ones labelled “进行中”), plus every running quota and goal, most urgent first.
+ */
+export function perkSummary(w: Pick<Wallet, 'cards' | 'expenses' | 'perks'>, on: ISODate = today()) {
+  const live = w.perks
+    .filter((perk) => perk.type !== 'info')
+    .map((perk) => ({ perk, p: progress(perk, w, on) }))
+    .filter((r) => r.p.window.state === 'active')
+  return {
+    usable: live.filter((r) => r.perk.type === 'quota' && !r.p.exhausted).length,
+    running: live.filter((r) => r.perk.type === 'goal' && !r.p.reached && !r.p.done).length,
+    urgent: live.sort(byRank).map((r) => r.perk),
   }
 }
 
+/** How many log entries fall outside a new validity period, which the perk could not keep. */
+export const logsOutside = (perk: Perk, start: ISODate, end: ISODate) => perk.logs.filter((l) => l.date < start || (end && l.date > end)).length
+
+/** Adds a log entry to a perk. */
+export const addPerkLog = (w: Wallet, perkId: string, log: PerkLog): Wallet => ({ ...w, perks: modify(w.perks, perkId, (p) => ({ ...p, logs: [...p.logs, log] })) })
+/** One use of a perk today: the one-click “用 1”. */
+export const recordUse = (w: Wallet, perkId: string): Wallet =>
+  addPerkLog(w, perkId, { id: uid(), date: today(), count: 1, amount: 0, note: '', done: false })
+
 /** The card year containing `on`: from the card's anniversary, or the calendar year without one. */
-export function cardYear(card: Pick<Card, 'anniversary'>, on: ISODate = today()): Period {
+function cardYear(card: Pick<Card, 'anniversary'>, on: ISODate = today()): Period {
   return periodAt(card.anniversary || '2000-01-01', 'year', on)!
 }
 
@@ -226,7 +268,7 @@ export function yearValue(card: Card, perks: Perk[], on: ISODate = today()) {
   let value = 0
   for (const p of perks) {
     if (p.type !== 'quota' || !p.cardIds.includes(card.id) || p.currency !== card.currencies[0]) continue
-    for (const l of p.logs) if (within(l.date, period) && l.date <= on) value += p.count > 0 ? l.count * p.value : l.amount
+    for (const l of logsIn(p, period, on)) value += logValue(p, l)
   }
   return { period, value }
 }

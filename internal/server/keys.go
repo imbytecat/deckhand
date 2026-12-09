@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // API keys let scripts and shortcuts act on one account's wallet.
@@ -70,8 +71,8 @@ func (s server) createKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(input.Name)
-	if name == "" || len(name) > 120 {
-		fail(w, 400, "请填写密钥名称")
+	if name == "" || utf8.RuneCountInString(name) > 40 {
+		fail(w, 400, "密钥名称不能为空，最多 40 个字")
 		return
 	}
 	var count int

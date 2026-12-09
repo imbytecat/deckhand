@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"fmt"
 	"io/fs"
 	"net/url"
 	"os"
@@ -19,44 +20,21 @@ import (
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-func migrator(db *sql.DB) (*goose.Provider, error) {
-	dir, err := fs.Sub(migrations, "migrations")
-	if err != nil {
-		return nil, err
-	}
-	return goose.NewProvider(goose.DialectSQLite3, db, dir)
-}
+// pragmas apply to every connection. WAL lets reads (page loads, backups) run while a write is in
+// progress, and transactions take the write lock when they begin, so two of them never fail trying
+// to upgrade a read lock at the same time.
+const pragmas = "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_txlock=immediate"
 
-func migrate(db *sql.DB) error {
-	provider, err := migrator(db)
-	if err != nil {
-		return err
-	}
-	_, err = provider.Up(context.Background())
-	return err
-}
-
-// connect opens the database without migrating it.
-func connect(path string) (*sql.DB, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+// Open connects to the database at path, creating it when needed, and migrates it to the latest schema.
+func Open(path string) (*sql.DB, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
-	uri := url.URL{Scheme: "file", Path: absolute, RawQuery: "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"}
-	db, err := sql.Open("sqlite", uri.String())
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	return db, nil
-}
-
-// Open connects to the database at path and migrates it to the latest schema.
-func Open(path string) (*sql.DB, error) {
-	db, err := connect(path)
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: absolute, RawQuery: pragmas}).String())
 	if err != nil {
 		return nil, err
 	}
@@ -65,4 +43,27 @@ func Open(path string) (*sql.DB, error) {
 		return nil, err
 	}
 	return db, nil
+}
+
+func migrate(db *sql.DB) error {
+	dir, err := fs.Sub(migrations, "migrations")
+	if err != nil {
+		return err
+	}
+	provider, err := goose.NewProvider(goose.DialectSQLite3, db, dir)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	current, target, err := provider.GetVersions(ctx)
+	if err != nil {
+		return err
+	}
+	// A schema this build does not know (another release created the file) is refused rather than
+	// half used: the program would fail later, on the first table or column that differs.
+	if current > target {
+		return fmt.Errorf("数据库版本是 %d，本程序使用的是 %d：这个数据库来自其他版本的 Deckhand，无法打开。请换用创建它的那个版本，或把环境变量 DECKHAND_DB 指向一个新文件", current, target)
+	}
+	_, err = provider.Up(ctx)
+	return err
 }
